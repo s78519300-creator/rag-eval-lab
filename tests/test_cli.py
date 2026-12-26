@@ -45,7 +45,7 @@ def test_eval_quality_gate(example_docs, example_evalset, capsys):
     assert main(base + ["--fail-under", "precision_at_k=1.01"]) == 1
     assert main(base + ["--fail-under", "nonsense=1"]) == 2
     assert "Quality gate failed" in capsys.readouterr().err
-    assert main(base + ["--fail-under", "refusal_accuracy=0.9"]) == 1
+    assert main(base + ["--fail-under", "refusal_accuracy=1.0"]) == 0
 
 
 def test_eval_fail_on_required(example_docs, example_evalset, capsys):

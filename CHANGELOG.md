@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format follows
 - Three unanswerable questions in the example eval set, which now has 11
   questions.
 
+- `ExtractiveGenerator` declines when no answer sentence covers what the
+  question is about. Question words are weighted by how rare they are in the
+  corpus, and a word the corpus never mentions weighs the most. The threshold
+  is the new `min_coverage` argument (default 0.45; 0 turns the check off).
+  Refusal accuracy on the example set goes from 0.82 to 1.00.
+
 ### Changed
 - The example eval set marks the key fact of each question as required. The
   wrong answer to `sla-credits` (10% instead of 25%) now scores 0 on keywords
