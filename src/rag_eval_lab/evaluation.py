@@ -13,11 +13,22 @@ are much easier to write and maintain that way than per-chunk labels.
 Answer
 
 * ``keyword_coverage`` - share of expected keywords present in the answer.
+  A missing *required* keyword scores the whole question 0, so one wrong
+  number cannot hide behind the other keywords.
 * ``citation_correctness`` - share of cited chunks that belong to a relevant
   document. An answer with no citations scores 0.
 * ``groundedness`` - share of answer sentences that are supported by a
   retrieved chunk (at least ``support_threshold`` of the sentence's content
   words appear in one chunk).
+
+Refusal
+
+* ``refusal_accuracy`` - 1 when the system answered an answerable question or
+  declined an unanswerable one, 0 otherwise.
+
+Unanswerable examples (``"answerable": false``) have no relevant documents and
+no right answer, so they are scored on ``refusal_accuracy`` only. Every other
+metric is ``None`` for them and is left out of the means.
 """
 
 from __future__ import annotations
@@ -27,7 +38,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from .generation import Answer
+from .generation import NO_ANSWER, Answer
 from .ingest import PathLike
 from .retrieval import RetrievalResult
 from .text import split_sentences, strip_citations, tokenize
@@ -39,6 +50,7 @@ METRICS = (
     "keyword_coverage",
     "citation_correctness",
     "groundedness",
+    "refusal_accuracy",
 )
 
 _SHORT_NAMES = {
@@ -48,7 +60,29 @@ _SHORT_NAMES = {
     "keyword_coverage": "Keywords",
     "citation_correctness": "Citations",
     "groundedness": "Grounded",
+    "refusal_accuracy": "Refusal",
 }
+
+# Phrases that mark an answer as a refusal when it carries no citations. This
+# is a lexical proxy, like keyword coverage: cheap and deterministic, but a
+# model that declines in unusual words will be counted as having answered.
+REFUSAL_MARKERS = (
+    "could not find",
+    "couldn't find",
+    "cannot find",
+    "can't find",
+    "unable to find",
+    "not able to find",
+    "do not know",
+    "don't know",
+    "no answer",
+    "does not contain",
+    "doesn't contain",
+    "does not mention",
+    "doesn't mention",
+    "not mentioned",
+    "no information",
+)
 
 
 @dataclass(frozen=True)
@@ -59,17 +93,37 @@ class EvalExample:
     question: str
     expected_keywords: List[str]
     relevant_docs: List[str]
+    required_keywords: List[str] = field(default_factory=list)
+    answerable: bool = True
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any], default_id: str) -> "EvalExample":
-        missing = [key for key in ("question", "relevant_docs") if key not in data]
+        answerable = data.get("answerable", True)
+        if not isinstance(answerable, bool):
+            raise ValueError(f"Eval example {default_id}: 'answerable' must be true or false")
+        # An unanswerable question has no document that answers it.
+        needed = ("question", "relevant_docs") if answerable else ("question",)
+        missing = [key for key in needed if key not in data]
         if missing:
             raise ValueError(f"Eval example {default_id} is missing fields: {', '.join(missing)}")
+        if not answerable:
+            labelled = [
+                key
+                for key in ("relevant_docs", "expected_keywords", "required_keywords")
+                if data.get(key)
+            ]
+            if labelled:
+                raise ValueError(
+                    f"Eval example {default_id} is marked unanswerable, "
+                    f"so it cannot have {', '.join(labelled)}"
+                )
         return cls(
             id=str(data.get("id", default_id)),
             question=str(data["question"]),
             expected_keywords=[str(k) for k in data.get("expected_keywords", [])],
-            relevant_docs=[str(d) for d in data["relevant_docs"]],
+            relevant_docs=[str(d) for d in data.get("relevant_docs", [])],
+            required_keywords=[str(k) for k in data.get("required_keywords", [])],
+            answerable=answerable,
         )
 
 
@@ -122,12 +176,27 @@ def reciprocal_rank(retrieved_docs: Sequence[str], relevant: Sequence[str]) -> f
 # --- answer metrics ---------------------------------------------------------
 
 
-def keyword_coverage(answer_text: str, keywords: Sequence[str]) -> float:
-    """Share of ``keywords`` that appear (case-insensitively) in the answer."""
-    if not keywords:
-        return 1.0
+def missing_keywords(answer_text: str, keywords: Sequence[str]) -> List[str]:
+    """The ``keywords`` that do not appear (case-insensitively) in the answer."""
     text = strip_citations(answer_text).lower()
-    return sum(1 for kw in keywords if kw.lower() in text) / len(keywords)
+    return [kw for kw in keywords if kw.lower() not in text]
+
+
+def keyword_coverage(
+    answer_text: str, keywords: Sequence[str], required: Sequence[str] = ()
+) -> float:
+    """Share of ``keywords`` and ``required`` that appear in the answer.
+
+    ``required`` keywords are the facts the answer is wrong without, such as
+    the number the question asks for. If any of them is missing the score is
+    0, whatever else the answer contains.
+    """
+    if missing_keywords(answer_text, required):
+        return 0.0
+    wanted = list(dict.fromkeys(list(keywords) + list(required)))
+    if not wanted:
+        return 1.0
+    return (len(wanted) - len(missing_keywords(answer_text, wanted))) / len(wanted)
 
 
 def citation_correctness(citations: Sequence[str], relevant: Sequence[str]) -> float:
@@ -157,6 +226,25 @@ def groundedness(
     return supported / len(sentences)
 
 
+# --- refusal ----------------------------------------------------------------
+
+
+def is_refusal(answer: Answer) -> bool:
+    """True when the generator declined to answer instead of giving one.
+
+    An answer counts as a refusal when it cites nothing and its text is the
+    built-in ``NO_ANSWER`` message or contains one of ``REFUSAL_MARKERS``.
+    An answer that cites a source is treated as an attempt to answer, even if
+    it also hedges.
+    """
+    if answer.citations:
+        return False
+    text = answer.text.strip().lower()
+    if not text or text == NO_ANSWER.lower():
+        return True
+    return any(marker in text for marker in REFUSAL_MARKERS)
+
+
 # --- harness ----------------------------------------------------------------
 
 
@@ -169,7 +257,14 @@ class ExampleResult:
     answer: str
     citations: List[str]
     retrieved: List[str]
-    metrics: Dict[str, float]
+    metrics: Dict[str, Optional[float]]
+    answerable: bool = True
+    refused: bool = False
+    missing_required: List[str] = field(default_factory=list)
+
+    def low_metrics(self, threshold: float = 0.5) -> Dict[str, float]:
+        """Metrics that apply to this question and scored below ``threshold``."""
+        return {m: v for m, v in self.metrics.items() if v is not None and v < threshold}
 
 
 @dataclass
@@ -181,17 +276,28 @@ class EvalReport:
     config: Dict[str, Any] = field(default_factory=dict)
 
     def summary(self) -> Dict[str, float]:
-        """Mean of every metric across all examples."""
-        n = len(self.results)
-        return {
-            name: round(sum(r.metrics[name] for r in self.results) / n, 4) if n else 0.0
-            for name in METRICS
-        }
+        """Mean of every metric across the examples it applies to.
+
+        Unanswerable examples only have a ``refusal_accuracy`` score, so they
+        do not pull the retrieval and answer means up or down. A metric that
+        applies to no example at all is reported as 0.0.
+        """
+        means: Dict[str, float] = {}
+        for name in METRICS:
+            values = [r.metrics[name] for r in self.results if r.metrics.get(name) is not None]
+            means[name] = round(sum(values) / len(values), 4) if values else 0.0
+        return means
+
+    def required_failures(self) -> List[ExampleResult]:
+        """Answerable examples whose answer is missing a required keyword."""
+        return [r for r in self.results if r.missing_required]
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "k": self.k,
             "num_examples": len(self.results),
+            "num_unanswerable": sum(1 for r in self.results if not r.answerable),
+            "required_failures": [r.id for r in self.required_failures()],
             "config": self.config,
             "summary": self.summary(),
             "examples": [asdict(r) for r in self.results],
@@ -201,7 +307,10 @@ class EvalReport:
         return json.dumps(self.to_dict(), indent=indent)
 
     def _rows(self) -> List[List[str]]:
-        rows = [[r.id] + [f"{r.metrics[m]:.2f}" for m in METRICS] for r in self.results]
+        def cell(value: Optional[float]) -> str:
+            return "-" if value is None else f"{value:.2f}"
+
+        rows = [[r.id] + [cell(r.metrics.get(m)) for m in METRICS] for r in self.results]
         summary = self.summary()
         rows.append(["mean"] + [f"{summary[m]:.2f}" for m in METRICS])
         return rows
@@ -232,6 +341,7 @@ class EvalReport:
             "# RAG evaluation report",
             "",
             f"- Examples: **{len(self.results)}**",
+            f"- Unanswerable examples: **{sum(1 for r in self.results if not r.answerable)}**",
             f"- Retrieval depth (k): **{self.k}**",
         ]
         for key, value in self.config.items():
@@ -247,16 +357,20 @@ class EvalReport:
         ]
         lines += ["| " + " | ".join(row) + " |" for row in self._rows()[:-1]]
 
-        weak = [r for r in self.results if min(r.metrics.values()) < 0.5]
+        weak = [r for r in self.results if r.low_metrics() or r.missing_required]
         lines += ["", "## Questions to review", ""]
         if not weak:
             lines.append("Every question scored at least 0.5 on every metric.")
         for r in weak:
-            low = ", ".join(f"{m}={v:.2f}" for m, v in r.metrics.items() if v < 0.5)
+            low = ", ".join(f"{m}={v:.2f}" for m, v in r.low_metrics().items())
+            lines += [f"### {r.id}: {r.question}", "", f"- Low metrics: {low}"]
+            if r.missing_required:
+                lines.append(f"- Missing required keywords: {', '.join(r.missing_required)}")
+            if not r.answerable and not r.refused:
+                lines.append("- Expected a refusal: no document answers this question.")
+            if r.answerable and r.refused:
+                lines.append("- The system declined, but a document answers this question.")
             lines += [
-                f"### {r.id}: {r.question}",
-                "",
-                f"- Low metrics: {low}",
                 f"- Retrieved: {', '.join(r.retrieved) or '(nothing)'}",
                 f"- Answer: {r.answer}",
                 "",
@@ -269,21 +383,38 @@ def evaluate_example(
 ) -> ExampleResult:
     """Score a single answer against its labelled example."""
     retrieved_docs = [r.doc_id for r in answer.retrieved]
-    metrics = {
-        "recall_at_k": recall_at_k(retrieved_docs, example.relevant_docs, k),
-        "precision_at_k": precision_at_k(retrieved_docs, example.relevant_docs, k),
-        "mrr": reciprocal_rank(retrieved_docs[:k], example.relevant_docs),
-        "keyword_coverage": keyword_coverage(answer.text, example.expected_keywords),
-        "citation_correctness": citation_correctness(answer.citations, example.relevant_docs),
-        "groundedness": groundedness(answer.text, answer.retrieved, support_threshold),
-    }
+    refused = is_refusal(answer)
+    metrics: Dict[str, Optional[float]]
+    missing_required: List[str] = []
+    if example.answerable:
+        missing_required = missing_keywords(answer.text, example.required_keywords)
+        metrics = {
+            "recall_at_k": recall_at_k(retrieved_docs, example.relevant_docs, k),
+            "precision_at_k": precision_at_k(retrieved_docs, example.relevant_docs, k),
+            "mrr": reciprocal_rank(retrieved_docs[:k], example.relevant_docs),
+            "keyword_coverage": keyword_coverage(
+                answer.text, example.expected_keywords, example.required_keywords
+            ),
+            "citation_correctness": citation_correctness(answer.citations, example.relevant_docs),
+            "groundedness": groundedness(answer.text, answer.retrieved, support_threshold),
+            "refusal_accuracy": 0.0 if refused else 1.0,
+        }
+    else:
+        # Nothing to retrieve and nothing to say: the only right move is to decline.
+        metrics = {name: None for name in METRICS}
+        metrics["refusal_accuracy"] = 1.0 if refused else 0.0
     return ExampleResult(
         id=example.id,
         question=example.question,
         answer=answer.text,
         citations=list(answer.citations),
         retrieved=[r.chunk_id for r in answer.retrieved],
-        metrics={name: round(value, 4) for name, value in metrics.items()},
+        metrics={
+            name: None if value is None else round(value, 4) for name, value in metrics.items()
+        },
+        answerable=example.answerable,
+        refused=refused,
+        missing_required=missing_required,
     )
 
 

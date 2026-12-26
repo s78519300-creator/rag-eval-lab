@@ -1,8 +1,11 @@
-{"id": "refund-window", "question": "How long do I have to request a refund on a monthly plan?", "expected_keywords": ["14 days", "full refund"], "relevant_docs": ["refund-policy.md"]}
-{"id": "refund-usage", "question": "Are usage-based charges like data egress refundable?", "expected_keywords": ["never refundable", "egress"], "relevant_docs": ["refund-policy.md"]}
-{"id": "sla-uptime", "question": "What monthly uptime does Northwind Cloud guarantee for managed databases?", "expected_keywords": ["99.95%"], "relevant_docs": ["sla.md"]}
-{"id": "sla-credits", "question": "What service credit do I get if uptime falls below 99.0%?", "expected_keywords": ["25%", "credit"], "relevant_docs": ["sla.md"]}
-{"id": "encryption", "question": "How is customer data encrypted at rest?", "expected_keywords": ["AES-256"], "relevant_docs": ["security.md"]}
-{"id": "api-tokens", "question": "When do API tokens expire?", "expected_keywords": ["90 days"], "relevant_docs": ["security.md"]}
-{"id": "free-trial", "question": "How long is the free trial and does it need a credit card?", "expected_keywords": ["30-day", "no credit card"], "relevant_docs": ["onboarding.md"]}
-{"id": "sev1-response", "question": "What is the first response time for critical severity 1 tickets on Premium support?", "expected_keywords": ["15 minutes"], "relevant_docs": ["support.md"]}
+{"id": "refund-window", "question": "How long do I have to request a refund on a monthly plan?", "expected_keywords": ["full refund"], "required_keywords": ["14 days"], "relevant_docs": ["refund-policy.md"]}
+{"id": "refund-usage", "question": "Are usage-based charges like data egress refundable?", "expected_keywords": ["egress"], "required_keywords": ["never refundable"], "relevant_docs": ["refund-policy.md"]}
+{"id": "sla-uptime", "question": "What monthly uptime does Northwind Cloud guarantee for managed databases?", "required_keywords": ["99.95%"], "relevant_docs": ["sla.md"]}
+{"id": "sla-credits", "question": "What service credit do I get if uptime falls below 99.0%?", "expected_keywords": ["credit"], "required_keywords": ["25%"], "relevant_docs": ["sla.md"]}
+{"id": "encryption", "question": "How is customer data encrypted at rest?", "required_keywords": ["AES-256"], "relevant_docs": ["security.md"]}
+{"id": "api-tokens", "question": "When do API tokens expire?", "required_keywords": ["90 days"], "relevant_docs": ["security.md"]}
+{"id": "free-trial", "question": "How long is the free trial and does it need a credit card?", "expected_keywords": ["no credit card"], "required_keywords": ["30-day"], "relevant_docs": ["onboarding.md"]}
+{"id": "sev1-response", "question": "What is the first response time for critical severity 1 tickets on Premium support?", "required_keywords": ["15 minutes"], "relevant_docs": ["support.md"]}
+{"id": "na-off-topic", "question": "What is the capital of France?", "answerable": false}
+{"id": "na-student-discount", "question": "Does Northwind Cloud offer a discount for students?", "answerable": false}
+{"id": "na-gpu-instances", "question": "Which GPU instance types can I rent on Northwind Cloud?", "answerable": false}

@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `required_keywords` in the eval set: if an answer is missing one,
+  `keyword_coverage` is 0 for that question and the question is reported as a
+  required-keyword failure. `rag-lab eval --fail-on-required` turns that into
+  a non-zero exit code.
+- Unanswerable questions (`"answerable": false`) and a `refusal_accuracy`
+  metric that checks the system answers when it can and declines when it
+  cannot. Unanswerable questions are left out of the other metric means.
+- Three unanswerable questions in the example eval set, which now has 11
+  questions.
+
+### Changed
+- The example eval set marks the key fact of each question as required. The
+  wrong answer to `sla-credits` (10% instead of 25%) now scores 0 on keywords
+  instead of 0.5.
+- JSON reports include `num_unanswerable` and `required_failures`, and each
+  example includes `answerable`, `refused` and `missing_required`. Metrics
+  that do not apply to an unanswerable question are `null`.
+
 ## [0.1.0] - 2026-11-08
 
 ### Added
