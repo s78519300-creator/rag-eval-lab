@@ -6,15 +6,20 @@ import pytest
 
 from rag_eval_lab.evaluation import (
     METRICS,
+    EvalExample,
     citation_correctness,
+    evaluate_example,
     groundedness,
+    is_refusal,
     keyword_coverage,
     load_evalset,
+    missing_keywords,
     precision_at_k,
     recall_at_k,
     reciprocal_rank,
     run_evaluation,
 )
+from rag_eval_lab.generation import NO_ANSWER, Answer
 from rag_eval_lab.ingest import Chunk
 from rag_eval_lab.retrieval import RetrievalResult
 
@@ -34,6 +39,72 @@ def test_keyword_coverage_is_case_insensitive():
     assert keyword_coverage("anything", []) == 1.0
 
 
+def test_required_keyword_fails_the_question():
+    wrong = "Uptime between 99.0% and 99.95% earns a 10% credit. [sla.md#chunk1]"
+    right = "Uptime below 99.0% earns a 25% credit. [sla.md#chunk1]"
+    # Without a required keyword the wrong number still earns half marks.
+    assert keyword_coverage(wrong, ["25%", "credit"]) == 0.5
+    # Marking the number as required turns that into a clear failure.
+    assert keyword_coverage(wrong, ["credit"], required=["25%"]) == 0.0
+    assert keyword_coverage(right, ["credit"], required=["25%"]) == 1.0
+    # Required keywords count towards coverage, and repeats are not double counted.
+    assert keyword_coverage(right, ["credit", "invoice"], required=["25%"]) == pytest.approx(2 / 3)
+    assert keyword_coverage(right, ["25%"], required=["25%"]) == 1.0
+    assert missing_keywords(wrong, ["25%", "CREDIT"]) == ["25%"]
+
+
+def _answer(text, citations=(), chunk_text="Uptime below 99.0% earns a 25% credit."):
+    chunk = Chunk("sla.md", 0, chunk_text)
+    retrieved = [RetrievalResult(chunk=chunk, score=1.0, rank=1)]
+    return Answer(question="q", text=text, citations=list(citations), retrieved=retrieved)
+
+
+def test_is_refusal():
+    assert is_refusal(_answer(NO_ANSWER))
+    assert is_refusal(_answer("Sorry, I couldn't find that in the context."))
+    assert is_refusal(_answer(""))
+    # No citation, but a real attempt at an answer.
+    assert not is_refusal(_answer("The credit is 25%."))
+    # A cited answer is an attempt to answer, even when it hedges.
+    assert not is_refusal(_answer("I could not find more, but it is 25%.", ["sla.md#chunk0"]))
+
+
+def test_evaluate_example_reports_missing_required_keywords():
+    example = EvalExample(
+        id="sla-credits",
+        question="What credit do I get below 99.0%?",
+        expected_keywords=["credit"],
+        relevant_docs=["sla.md"],
+        required_keywords=["25%"],
+    )
+    wrong = evaluate_example(example, _answer("You get a 10% credit.", ["sla.md#chunk0"]), k=3)
+    assert wrong.missing_required == ["25%"]
+    assert wrong.metrics["keyword_coverage"] == 0.0
+    assert wrong.metrics["refusal_accuracy"] == 1.0
+    right = evaluate_example(example, _answer("You get a 25% credit.", ["sla.md#chunk0"]), k=3)
+    assert right.missing_required == []
+    assert right.metrics["keyword_coverage"] == 1.0
+    # Declining a question the documents do answer is a refusal error.
+    declined = evaluate_example(example, _answer(NO_ANSWER), k=3)
+    assert declined.refused and declined.metrics["refusal_accuracy"] == 0.0
+
+
+def test_unanswerable_example_is_scored_on_refusal_only():
+    example = EvalExample.from_dict(
+        {"question": "What is the capital of France?", "answerable": False}, default_id="q1"
+    )
+    assert example.relevant_docs == [] and not example.answerable
+
+    refused = evaluate_example(example, _answer(NO_ANSWER), k=3)
+    assert refused.metrics["refusal_accuracy"] == 1.0
+    assert all(refused.metrics[m] is None for m in METRICS if m != "refusal_accuracy")
+    assert refused.low_metrics() == {}
+
+    answered = evaluate_example(example, _answer("Paris. [sla.md#chunk0]", ["sla.md#chunk0"]), k=3)
+    assert answered.metrics["refusal_accuracy"] == 0.0
+    assert answered.low_metrics() == {"refusal_accuracy": 0.0}
+
+
 def test_citation_correctness():
     assert citation_correctness(["a.md#chunk0", "b.md#chunk1"], ["a.md"]) == 0.5
     assert citation_correctness([], ["a.md"]) == 0.0
@@ -51,8 +122,14 @@ def test_groundedness_detects_unsupported_sentences():
 
 def test_load_evalset(example_evalset):
     examples = load_evalset(example_evalset)
-    assert len(examples) == 8
+    assert len(examples) == 11
     assert examples[0].relevant_docs == ["refund-policy.md"]
+    assert examples[3].required_keywords == ["25%"]
+    assert [e.id for e in examples if not e.answerable] == [
+        "na-off-topic",
+        "na-student-discount",
+        "na-gpu-instances",
+    ]
 
 
 def test_load_evalset_reports_bad_lines(tmp_path):
@@ -62,6 +139,17 @@ def test_load_evalset_reports_bad_lines(tmp_path):
         load_evalset(path)
     path.write_text('{"relevant_docs": []}\n', encoding="utf-8")
     with pytest.raises(ValueError, match="missing fields: question"):
+        load_evalset(path)
+    path.write_text('{"question": "q"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="missing fields: relevant_docs"):
+        load_evalset(path)
+    path.write_text('{"question": "q", "answerable": "no"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="'answerable' must be true or false"):
+        load_evalset(path)
+    path.write_text(
+        '{"question": "q", "answerable": false, "relevant_docs": ["a.md"]}\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="cannot have relevant_docs"):
         load_evalset(path)
 
 
@@ -74,13 +162,28 @@ def test_full_evaluation_on_examples(pipeline, example_evalset):
     assert summary["recall_at_k"] >= 0.9
     assert summary["mrr"] >= 0.9
     assert summary["groundedness"] >= 0.9
+    # Unanswerable questions are left out of the retrieval and answer means.
+    assert summary["precision_at_k"] == pytest.approx(0.5833, abs=1e-4)
+    # The extractive generator declines the off-topic question but answers the
+    # two near-domain ones, so 9 of 11 questions are handled correctly.
+    assert summary["refusal_accuracy"] == pytest.approx(9 / 11, abs=1e-4)
+    # sla-credits gives 10% where the documents say 25%.
+    assert [r.id for r in report.required_failures()] == ["sla-credits"]
 
 
 def test_report_formats(pipeline, example_evalset):
     report = run_evaluation(pipeline, load_evalset(example_evalset), k=2)
     data = json.loads(report.to_json())
-    assert data["k"] == 2 and data["num_examples"] == 8
-    assert "R@2" in report.format_table()
+    assert data["k"] == 2 and data["num_examples"] == 11
+    assert data["num_unanswerable"] == 3
+    assert data["required_failures"] == ["sla-credits"]
+    table = report.format_table()
+    assert "R@2" in table and "Refusal" in table
+    # Metrics that do not apply to an unanswerable question are shown as "-".
+    off_topic = next(line for line in table.splitlines() if line.startswith("na-off-topic"))
+    assert off_topic.split()[1:] == ["-"] * 6 + ["1.00"]
     markdown = report.to_markdown()
     assert markdown.startswith("# RAG evaluation report")
     assert "| recall_at_k |" in markdown
+    assert "- Missing required keywords: 25%" in markdown
+    assert "- Expected a refusal: no document answers this question." in markdown

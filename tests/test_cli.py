@@ -32,8 +32,10 @@ def test_eval_command_writes_reports(example_docs, example_evalset, tmp_path, ca
         "--json-out", str(json_out), "--md-out", str(md_out),
     ])
     assert code == 0
-    assert "mean" in capsys.readouterr().out
-    assert json.loads(json_out.read_text())["num_examples"] == 8
+    out = capsys.readouterr().out
+    assert "mean" in out
+    assert "Missing required keywords in 1 question: sla-credits (25%)" in out
+    assert json.loads(json_out.read_text())["num_examples"] == 11
     assert md_out.read_text().startswith("# RAG evaluation report")
 
 
@@ -43,6 +45,15 @@ def test_eval_quality_gate(example_docs, example_evalset, capsys):
     assert main(base + ["--fail-under", "precision_at_k=1.01"]) == 1
     assert main(base + ["--fail-under", "nonsense=1"]) == 2
     assert "Quality gate failed" in capsys.readouterr().err
+    assert main(base + ["--fail-under", "refusal_accuracy=0.9"]) == 1
+
+
+def test_eval_fail_on_required(example_docs, example_evalset, capsys):
+    base = ["eval", "--docs", str(example_docs), "--evalset", str(example_evalset)]
+    # A missing required keyword is reported but does not fail the run by default.
+    assert main(base) == 0
+    assert main(base + ["--fail-on-required"]) == 1
+    assert "1 answer(s) missing required keywords" in capsys.readouterr().err
 
 
 def test_missing_docs_is_a_clean_error(tmp_path, capsys):

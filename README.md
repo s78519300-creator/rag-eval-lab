@@ -1,7 +1,7 @@
 # rag-eval-lab
 
 [![CI](https://github.com/s78519300-creator/rag-eval-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/s78519300-creator/rag-eval-lab/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **Document Q&A with cited answers, plus an evaluation harness that tells you whether those answers are any good.**
@@ -48,9 +48,10 @@ with per-question scores does, and it can run in CI on every pull request.
     makes it a good baseline and a stable test fixture.
   - `OpenAICompatibleGenerator`: calls any `/chat/completions` endpoint
     (OpenAI, vLLM, Ollama, LM Studio, gateways) using only `urllib`.
-- **Evaluation** - recall@k, precision@k, MRR, keyword coverage, citation
-  correctness and groundedness; terminal table, JSON and Markdown reports;
-  `--fail-under` quality gates for CI.
+- **Evaluation** - recall@k, precision@k, MRR, keyword coverage with required
+  keywords, citation correctness, groundedness and refusal accuracy on
+  unanswerable questions; terminal table, JSON and Markdown reports;
+  `--fail-under` and `--fail-on-required` quality gates for CI.
 - **REST API** - `POST /ask` and `GET /health` on the standard library's
   `http.server`.
 - **CLI** - `rag-lab ingest | ask | eval | serve`, also available as
@@ -80,7 +81,7 @@ flowchart LR
     subgraph Evaluation
         S[evalset.jsonl] --> H[run_evaluation]
         A --> H
-        H --> M["recall@k, precision@k, MRR<br/>keywords, citations, groundedness"]
+        H --> M["recall@k, precision@k, MRR<br/>keywords, citations, groundedness, refusals"]
         M --> REP["table / JSON / Markdown"]
     end
 ```
@@ -94,8 +95,8 @@ pip install -e .            # no runtime dependencies
 ```
 
 The repository includes a small corpus for a fictional company, Northwind
-Cloud (refund policy, SLA, security, onboarding, support), and an 8-question
-eval set.
+Cloud (refund policy, SLA, security, onboarding, support), and an 11-question
+eval set: 8 questions the documents answer and 3 they do not.
 
 ### Index the documents
 
@@ -129,7 +130,8 @@ Sources:
 `*` marks the retrieved chunks the answer actually cites. Add `--json` for
 machine-readable output or `--show-context` to print the retrieved text.
 
-Questions the corpus cannot answer get an honest refusal rather than a guess:
+A question with nothing in common with the corpus gets a refusal rather than a
+guess:
 
 ```console
 $ rag-lab ask "What is the capital of France?" --docs examples/docs
@@ -140,24 +142,34 @@ A: I could not find an answer to that in the provided documents.
 Sources:
 ```
 
+That only covers the easy case. A question that sounds like the corpus but is
+not answered by it ("Does Northwind Cloud offer a discount for students?")
+still gets an answer from the extractive generator. The eval set includes
+unanswerable questions to measure exactly that; see the results below.
+
 ### Run the evaluation
 
 ```console
 $ rag-lab eval --docs examples/docs --evalset examples/evalset.jsonl --md-out reports/eval.md
-Evaluated 8 questions (k=3, generator=extractive)
+Evaluated 11 questions (k=3, generator=extractive)
 
-id              R@3   P@3   MRR  Keywords  Citations  Grounded
---------------------------------------------------------------
-refund-window  1.00  0.67  1.00      1.00       1.00      1.00
-refund-usage   1.00  0.33  1.00      1.00       1.00      1.00
-sla-uptime     1.00  0.67  1.00      1.00       1.00      1.00
-sla-credits    1.00  0.67  1.00      0.50       1.00      1.00
-encryption     1.00  1.00  1.00      1.00       1.00      1.00
-api-tokens     1.00  0.33  1.00      1.00       1.00      1.00
-free-trial     1.00  0.33  1.00      1.00       1.00      1.00
-sev1-response  1.00  0.67  1.00      1.00       1.00      1.00
---------------------------------------------------------------
-mean           1.00  0.58  1.00      0.94       1.00      1.00
+id                    R@3   P@3   MRR  Keywords  Citations  Grounded  Refusal
+-----------------------------------------------------------------------------
+refund-window        1.00  0.67  1.00      1.00       1.00      1.00     1.00
+refund-usage         1.00  0.33  1.00      1.00       1.00      1.00     1.00
+sla-uptime           1.00  0.67  1.00      1.00       1.00      1.00     1.00
+sla-credits          1.00  0.67  1.00      0.00       1.00      1.00     1.00
+encryption           1.00  1.00  1.00      1.00       1.00      1.00     1.00
+api-tokens           1.00  0.33  1.00      1.00       1.00      1.00     1.00
+free-trial           1.00  0.33  1.00      1.00       1.00      1.00     1.00
+sev1-response        1.00  0.67  1.00      1.00       1.00      1.00     1.00
+na-off-topic            -     -     -         -          -         -     1.00
+na-student-discount     -     -     -         -          -         -     0.00
+na-gpu-instances        -     -     -         -          -         -     0.00
+-----------------------------------------------------------------------------
+mean                 1.00  0.58  1.00      0.88       1.00      1.00     0.82
+
+Missing required keywords in 1 question: sla-credits (25%)
 
 Wrote reports/eval.md
 ```
@@ -170,12 +182,20 @@ Reading this output:
   document, so the remaining top-3 slots are filled with other documents. On a
   corpus this small that is expected; on a real corpus it is the number to
   watch when tuning `--top-k`.
-- **`sla-credits` only scores 0.50 on keywords.** The question asks for the
+- **`sla-credits` scores 0.00 on keywords.** The question asks for the
   credit when uptime drops *below 99.0%* (25%), and the extractive generator
   picks the neighbouring sentence about the 99.0-99.95% band (10%) instead.
-  The answer is grounded and correctly cited, yet still wrong. This is exactly
-  the kind of failure that only a labelled eval set catches, and it is listed
-  under "Questions to review" in the Markdown report.
+  The answer is grounded and correctly cited, yet still wrong. Both sentences
+  sit in the same document, so a document-level citation check cannot tell
+  them apart. `25%` is a **required keyword** for this question, so the wrong
+  number fails it outright instead of earning half marks for the word
+  "credit". It is listed under "Questions to review" in the Markdown report.
+- **Refusal accuracy is 0.82.** The three `na-` questions have no answer in
+  the documents, so the only right response is to decline. The generator
+  declines the off-topic one, but answers the two that sound like the corpus
+  (a student discount, GPU instance types) with unrelated sentences. Metrics
+  that need a right answer are shown as `-` for these questions and are left
+  out of the means.
 
 Use `--json-out` for the full per-question report (answers, citations,
 retrieved chunks), and `--fail-under METRIC=VALUE` to make the command exit
@@ -186,26 +206,35 @@ rag-lab eval --docs examples/docs --evalset examples/evalset.jsonl \
   --fail-under recall_at_k=0.9 --fail-under groundedness=0.9
 ```
 
+Add `--fail-on-required` to also exit non-zero when any answer is missing one
+of its required keywords. Without it, missing required keywords are reported
+but do not change the exit code.
+
 ## Metrics explained
 
-All metrics are in `[0, 1]`, higher is better, and are averaged across questions.
+All metrics are in `[0, 1]`, higher is better, and are averaged across the
+questions they apply to.
 
 | Metric | Question it answers | How it is computed |
 | --- | --- | --- |
 | `recall_at_k` | Did we retrieve what we needed? | Share of the relevant documents that appear among the top-k chunks. |
 | `precision_at_k` | How much of the context is noise? | Share of the k retrieval slots filled by chunks from relevant documents. |
 | `mrr` | How high is the first good hit? | `1 / rank` of the first chunk from a relevant document (0 if none). |
-| `keyword_coverage` | Does the answer contain the key facts? | Share of the expected keywords present in the answer (case-insensitive). |
+| `keyword_coverage` | Does the answer contain the key facts? | Share of the expected and required keywords present in the answer (case-insensitive). 0 if any required keyword is missing. |
 | `citation_correctness` | Do the citations point at the right sources? | Share of cited chunks that belong to a relevant document; no citations scores 0. |
 | `groundedness` | Is the answer supported by the retrieved text? | Share of answer sentences where at least 70% of the content words appear in a single retrieved chunk. |
+| `refusal_accuracy` | Does it answer when it can and decline when it cannot? | 1 if an answerable question was answered or an unanswerable one was declined, otherwise 0. |
 
 Retrieval relevance is labelled at the document level. Chunk-level labels go
 stale every time the chunking changes; document labels do not, which keeps the
 eval set cheap to maintain.
 
-Keyword coverage and groundedness are lexical proxies. They are fast,
-deterministic and free, which makes them a good CI gate, but they are not a
-substitute for human review or an LLM-as-judge pass on a sample of answers.
+Keyword coverage, groundedness and refusal detection are lexical proxies. They
+are fast, deterministic and free, which makes them a good CI gate, but they are
+not a substitute for human review or an LLM-as-judge pass on a sample of
+answers. A refusal is an answer with no citations that uses the built-in
+"could not find" message or a similar phrase, so a model that declines in
+unusual words is counted as having answered.
 
 ### Eval set format
 
@@ -217,6 +246,20 @@ One JSON object per line:
 
 `id` and `expected_keywords` are optional. `relevant_docs` uses the document
 path relative to `--docs`.
+
+Two more optional fields make the eval set stricter:
+
+```json
+{"id": "sla-credits", "question": "What service credit do I get if uptime falls below 99.0%?", "expected_keywords": ["credit"], "required_keywords": ["25%"], "relevant_docs": ["sla.md"]}
+{"id": "na-student-discount", "question": "Does Northwind Cloud offer a discount for students?", "answerable": false}
+```
+
+- `required_keywords` lists the facts the answer is wrong without, usually the
+  number or name the question asks for. If one is missing, `keyword_coverage`
+  is 0 for that question and the question is listed as a required-keyword
+  failure.
+- `"answerable": false` marks a question the documents do not answer. It takes
+  no `relevant_docs` or keywords and is scored on `refusal_accuracy` only.
 
 ## Plugging in a real LLM
 
@@ -322,7 +365,7 @@ pytest
 ruff check .
 ```
 
-CI runs the test suite on Python 3.9 to 3.12, lints with ruff, and runs
+CI runs the test suite on Python 3.10 to 3.12, lints with ruff, and runs
 `rag-lab eval` against the example set with quality gates. The Markdown report
 is published to the workflow summary.
 
@@ -333,7 +376,7 @@ is published to the workflow summary.
 - [ ] Compare two eval runs and highlight regressions per question
 - [ ] Sentence-aware chunking and PDF/HTML loaders
 - [ ] Persisted index so large corpora are not re-indexed on every command
-- [ ] Unanswerable questions in the eval set, scored on correct refusals
+- [x] Unanswerable questions in the eval set, scored on correct refusals
 
 ## License
 

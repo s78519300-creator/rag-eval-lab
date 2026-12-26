@@ -62,6 +62,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Exit non-zero if a mean metric is below VALUE, e.g. recall_at_k=0.8 (repeatable)",
     )
+    ev.add_argument(
+        "--fail-on-required",
+        action="store_true",
+        help="Exit non-zero if any answer is missing one of its required keywords",
+    )
 
     srv = sub.add_parser("serve", help="Start the REST API (POST /ask)")
     _add_corpus_args(srv)
@@ -126,6 +131,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
           f"generator={report.config['generator']})\n")
     print(report.format_table())
 
+    required_failures = report.required_failures()
+    if required_failures:
+        details = "; ".join(f"{r.id} ({', '.join(r.missing_required)})" for r in required_failures)
+        print(f"\nMissing required keywords in {len(required_failures)} "
+              f"question{'s' if len(required_failures) != 1 else ''}: {details}")
+
     outputs = [(args.json_out, report.to_json() + "\n"), (args.md_out, report.to_markdown())]
     written = []
     for path, content in outputs:
@@ -138,6 +149,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
     summary = report.summary()
     failures = [f"{m}={summary[m]:.3f} < {v}" for m, v in thresholds.items() if summary[m] < v]
+    if args.fail_on_required and required_failures:
+        failures.append(f"{len(required_failures)} answer(s) missing required keywords")
     if failures:
         print("\nQuality gate failed: " + "; ".join(failures), file=sys.stderr)
         return 1
