@@ -21,12 +21,18 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from .retrieval import RetrievalResult
+from .retrieval import BM25Index, RetrievalResult
 from .text import split_sentences, tokenize
 
 NO_ANSWER = "I could not find an answer to that in the provided documents."
 
 _CITATION_ID_RE = re.compile(r"\[([^\[\]\s]+#chunk\d+)\]")
+
+# Words that carry little meaning in a question ("how long", "how many",
+# "get ... back"). They are ignored when checking whether an answer covers
+# what the question is about, so that "How long is the trial?" is not held
+# back just because the documents never use the word "long".
+GENERIC_QUESTION_WORDS = frozenset("back get like long many much need".split())
 
 
 @dataclass
@@ -62,6 +68,14 @@ class Generator:
 
     name = "base"
 
+    def attach_index(self, index: BM25Index) -> None:
+        """Give the generator access to corpus statistics.
+
+        :class:`~rag_eval_lab.pipeline.RAGPipeline` calls this once when it is
+        built. The default does nothing; generators that can use term rarity
+        override it.
+        """
+
     def generate(self, question: str, results: Sequence[RetrievalResult]) -> Answer:
         raise NotImplementedError
 
@@ -81,6 +95,18 @@ class ExtractiveGenerator(Generator):
     higher-ranked chunk. The top ``max_sentences`` sentences are returned,
     each followed by a citation such as ``[sla.md#chunk1]``.
 
+    When the generator knows the corpus (see :meth:`attach_index`), it also
+    checks that the answer covers what the question is *about*. Question
+    terms are weighted by how rare they are in the corpus, and a term the
+    corpus never mentions gets the highest weight. If no answer sentence
+    covers at least ``min_coverage`` of that weight, the generator declines.
+    This is what stops "Does Northwind Cloud offer a discount for students?"
+    from being answered with any sentence that mentions Northwind Cloud.
+
+    The check is lexical, so it errs on the side of declining: a question
+    phrased with words the documents do not use ("certifications" for
+    "certified") can be declined even though the answer is in the corpus.
+
     Args:
         max_sentences: Upper bound on sentences in the answer.
         min_overlap: Minimum share of question terms a sentence must contain
@@ -89,18 +115,66 @@ class ExtractiveGenerator(Generator):
         relative_cutoff: Supporting sentences must score at least this
             fraction of the best sentence, which stops weakly related
             sentences from padding the answer.
+        min_coverage: Minimum rarity-weighted share of the question that the
+            best answer sentence must cover. Only applied once an index is
+            attached. Set to 0 to turn the check off.
     """
 
     name = "extractive"
 
     def __init__(
-        self, max_sentences: int = 2, min_overlap: float = 0.25, relative_cutoff: float = 0.75
+        self,
+        max_sentences: int = 2,
+        min_overlap: float = 0.25,
+        relative_cutoff: float = 0.75,
+        min_coverage: float = 0.45,
     ) -> None:
         if max_sentences <= 0:
             raise ValueError("max_sentences must be positive")
+        if not 0.0 <= min_coverage <= 1.0:
+            raise ValueError("min_coverage must be between 0 and 1")
         self.max_sentences = max_sentences
         self.min_overlap = min_overlap
         self.relative_cutoff = relative_cutoff
+        self.min_coverage = min_coverage
+        self._index: Optional[BM25Index] = None
+
+    def attach_index(self, index: BM25Index) -> None:
+        """Use ``index`` to weight question terms by how rare they are."""
+        self._index = index
+
+    def term_weights(self, question: str) -> Dict[str, float]:
+        """Weight of each meaningful question term, or ``{}`` without an index.
+
+        A term found in the corpus weighs its IDF, so words that appear in
+        most chunks (the product name, say) count for little. A term the
+        corpus never mentions weighs as much as the rarest term in it.
+        """
+        if self._index is None:
+            return {}
+        weights: Dict[str, float] = {}
+        for term in tokenize(question):
+            if term in GENERIC_QUESTION_WORDS:
+                continue
+            known = self._index.has_term(term)
+            weights[term] = self._index.idf(term) if known else self._index.max_idf
+        return weights
+
+    def coverage(self, question: str, sentences: Sequence[str]) -> float:
+        """Best rarity-weighted share of ``question`` covered by one sentence.
+
+        Returns 1.0 when there is nothing to check: no index attached, or no
+        meaningful question terms.
+        """
+        weights = self.term_weights(question)
+        total = sum(weights.values())
+        if total <= 0:
+            return 1.0
+        best = 0.0
+        for sentence in sentences:
+            terms = set(tokenize(sentence))
+            best = max(best, sum(w for term, w in weights.items() if term in terms) / total)
+        return best
 
     def score_sentence(self, question_terms: set, sentence: str, rank: int) -> float:
         """Score one sentence against the question terms."""
@@ -134,6 +208,10 @@ class ExtractiveGenerator(Generator):
         best = candidates[0][0]
         chosen = [c for c in candidates if c[0] >= best * self.relative_cutoff]
         chosen = chosen[: self.max_sentences]
+        # Sharing a few common words with the question is not enough: the
+        # answer has to cover the words that say what the question is about.
+        if self.coverage(question, [sentence for _, _, sentence, _ in chosen]) < self.min_coverage:
+            return Answer(question=question, text=NO_ANSWER, retrieved=list(results))
         parts = [f"{sentence} [{chunk_id}]" for _, _, sentence, chunk_id in chosen]
         citations = _unique([chunk_id for _, _, _, chunk_id in chosen])
         return Answer(

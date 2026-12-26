@@ -19,8 +19,9 @@ from rag_eval_lab.evaluation import (
     reciprocal_rank,
     run_evaluation,
 )
-from rag_eval_lab.generation import NO_ANSWER, Answer
+from rag_eval_lab.generation import NO_ANSWER, Answer, ExtractiveGenerator
 from rag_eval_lab.ingest import Chunk
+from rag_eval_lab.pipeline import RAGPipeline
 from rag_eval_lab.retrieval import RetrievalResult
 
 
@@ -164,9 +165,9 @@ def test_full_evaluation_on_examples(pipeline, example_evalset):
     assert summary["groundedness"] >= 0.9
     # Unanswerable questions are left out of the retrieval and answer means.
     assert summary["precision_at_k"] == pytest.approx(0.5833, abs=1e-4)
-    # The extractive generator declines the off-topic question but answers the
-    # two near-domain ones, so 9 of 11 questions are handled correctly.
-    assert summary["refusal_accuracy"] == pytest.approx(9 / 11, abs=1e-4)
+    # The generator answers all 8 answerable questions and declines all 3
+    # unanswerable ones, including the two that sound like the corpus.
+    assert summary["refusal_accuracy"] == 1.0
     # sla-credits gives 10% where the documents say 25%.
     assert [r.id for r in report.required_failures()] == ["sla-credits"]
 
@@ -186,4 +187,15 @@ def test_report_formats(pipeline, example_evalset):
     assert markdown.startswith("# RAG evaluation report")
     assert "| recall_at_k |" in markdown
     assert "- Missing required keywords: 25%" in markdown
-    assert "- Expected a refusal: no document answers this question." in markdown
+    assert "Expected a refusal" not in markdown
+
+
+def test_report_flags_answers_to_unanswerable_questions(example_docs, example_evalset):
+    # With the coverage check off, the generator answers anything that shares
+    # a few words with the corpus, which is what the harness should catch.
+    eager = RAGPipeline.from_path(example_docs, generator=ExtractiveGenerator(min_coverage=0))
+    report = run_evaluation(eager, load_evalset(example_evalset))
+    assert report.summary()["refusal_accuracy"] == pytest.approx(9 / 11, abs=1e-4)
+    wrong = [r.id for r in report.results if not r.answerable and not r.refused]
+    assert wrong == ["na-student-discount", "na-gpu-instances"]
+    assert "- Expected a refusal: no document answers this question." in report.to_markdown()

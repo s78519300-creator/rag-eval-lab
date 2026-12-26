@@ -64,6 +64,15 @@ class BM25Index:
         """Inverse document frequency of ``term`` (0.0 if unseen)."""
         return self._idf.get(term, 0.0)
 
+    def has_term(self, term: str) -> bool:
+        """True when ``term`` (already tokenised) appears somewhere in the corpus."""
+        return term in self._idf
+
+    @property
+    def max_idf(self) -> float:
+        """IDF of the rarest term in the corpus (0.0 for an empty index)."""
+        return max(self._idf.values(), default=0.0)
+
     def score(self, query: str, position: int) -> float:
         """BM25 score of the chunk at ``position`` for ``query``."""
         tf = self._term_freqs[position]

@@ -31,6 +31,10 @@ class RAGPipeline:
         self.index = BM25Index(self.chunks)
         self.generator = generator or ExtractiveGenerator()
         self.top_k = top_k
+        # Let the generator see corpus statistics (used to decide when to decline).
+        attach = getattr(self.generator, "attach_index", None)
+        if callable(attach):
+            attach(self.index)
 
     @classmethod
     def from_path(

@@ -44,7 +44,8 @@ with per-question scores does, and it can run in CI on every pull request.
 - **Retrieval** - pure-Python Okapi BM25 with deterministic top-k ranking.
 - **Generation**
   - `ExtractiveGenerator` (default): picks the retrieved sentences that best
-    match the question and cites each one. Offline and deterministic, which
+    match the question and cites each one, and declines when no sentence
+    covers what the question is about. Offline and deterministic, which
     makes it a good baseline and a stable test fixture.
   - `OpenAICompatibleGenerator`: calls any `/chat/completions` endpoint
     (OpenAI, vLLM, Ollama, LM Studio, gateways) using only `urllib`.
@@ -142,10 +143,33 @@ A: I could not find an answer to that in the provided documents.
 Sources:
 ```
 
-That only covers the easy case. A question that sounds like the corpus but is
-not answered by it ("Does Northwind Cloud offer a discount for students?")
-still gets an answer from the extractive generator. The eval set includes
-unanswerable questions to measure exactly that; see the results below.
+The harder case is a question that sounds like the corpus but is not answered
+by it. It shares words such as "Northwind Cloud" with many sentences, so plain
+word overlap would return one of them:
+
+```console
+$ rag-lab ask "Does Northwind Cloud offer a discount for students?" --docs examples/docs
+Q: Does Northwind Cloud offer a discount for students?
+
+A: I could not find an answer to that in the provided documents.
+
+Sources:
+   1. support.md#chunk0            score=2.923
+   2. refund-policy.md#chunk0      score=2.871
+   3. security.md#chunk0           score=1.220
+```
+
+Retrieval still finds chunks, but the generator declines. It weights each
+question word by how rare it is in the corpus, and a word the corpus never
+mentions ("students") gets the highest weight. If no answer sentence covers at
+least 45% of that weight, it says it could not find an answer.
+
+This check is lexical, so it leans towards declining. On 16 extra questions
+that were not used to choose the threshold, it declined all 8 unanswerable
+ones and answered 7 of the 8 answerable ones. The miss was "Which compliance
+certifications does Northwind Cloud hold?": the documents say "certified", and
+the generator does not know the two words are related. Pass
+`ExtractiveGenerator(min_coverage=0)` to turn the check off.
 
 ### Run the evaluation
 
@@ -164,10 +188,10 @@ api-tokens           1.00  0.33  1.00      1.00       1.00      1.00     1.00
 free-trial           1.00  0.33  1.00      1.00       1.00      1.00     1.00
 sev1-response        1.00  0.67  1.00      1.00       1.00      1.00     1.00
 na-off-topic            -     -     -         -          -         -     1.00
-na-student-discount     -     -     -         -          -         -     0.00
-na-gpu-instances        -     -     -         -          -         -     0.00
+na-student-discount     -     -     -         -          -         -     1.00
+na-gpu-instances        -     -     -         -          -         -     1.00
 -----------------------------------------------------------------------------
-mean                 1.00  0.58  1.00      0.88       1.00      1.00     0.82
+mean                 1.00  0.58  1.00      0.88       1.00      1.00     1.00
 
 Missing required keywords in 1 question: sla-credits (25%)
 
@@ -190,12 +214,14 @@ Reading this output:
   them apart. `25%` is a **required keyword** for this question, so the wrong
   number fails it outright instead of earning half marks for the word
   "credit". It is listed under "Questions to review" in the Markdown report.
-- **Refusal accuracy is 0.82.** The three `na-` questions have no answer in
-  the documents, so the only right response is to decline. The generator
-  declines the off-topic one, but answers the two that sound like the corpus
-  (a student discount, GPU instance types) with unrelated sentences. Metrics
-  that need a right answer are shown as `-` for these questions and are left
-  out of the means.
+- **Refusal accuracy is 1.00.** The three `na-` questions have no answer in
+  the documents, so the only right response is to decline, and the generator
+  declines all three. With the coverage check turned off it scores 0.82: it
+  still declines the off-topic question, but answers the two that sound like
+  the corpus (a student discount, GPU instance types) with unrelated
+  sentences. Metrics that need a right answer are shown as `-` for these
+  questions and are left out of the means. Three questions is a small sample,
+  so treat 1.00 as "no known failures", not as proof.
 
 Use `--json-out` for the full per-question report (answers, citations,
 retrieved chunks), and `--fail-under METRIC=VALUE` to make the command exit

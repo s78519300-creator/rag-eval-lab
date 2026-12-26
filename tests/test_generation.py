@@ -27,6 +27,65 @@ def test_extractive_declines_when_nothing_matches(pipeline):
     assert answer.citations == [] and answer.is_empty
 
 
+def test_extractive_declines_questions_that_only_sound_like_the_corpus(pipeline):
+    # Each question shares words with the documents ("Northwind Cloud",
+    # "instances", "plan") but asks about something they never mention.
+    for question in (
+        "Does Northwind Cloud offer a discount for students?",
+        "Which GPU instance types can I rent on Northwind Cloud?",
+        "Is there a mobile app for Northwind Cloud?",
+        "What is the price of the Business plan per month?",
+    ):
+        answer = pipeline.ask(question)
+        assert answer.text == NO_ANSWER, question
+        assert answer.citations == []
+        # Retrieval still found chunks; it was the generator that declined.
+        assert answer.retrieved
+
+
+def test_extractive_still_answers_reworded_questions(pipeline):
+    # "money back" never appears in the documents, "refunded" does.
+    answer = pipeline.ask("Can I get my money back on an annual plan?")
+    assert "prorated" in answer.text and answer.citations
+    answer = pipeline.ask("How long is the free trial and does it need a credit card?")
+    assert "30-day" in answer.text and answer.citations
+
+
+def test_coverage_weights_rare_and_unknown_terms(pipeline):
+    generator = pipeline.generator
+    student_question = "Does Northwind Cloud offer a discount for students?"
+    weights = generator.term_weights(student_question)
+    # "student" is not in the corpus at all, so it weighs as much as the
+    # rarest term; the product name is in most chunks, so it weighs little.
+    assert not pipeline.index.has_term("student")
+    assert weights["student"] == pipeline.index.max_idf
+    assert weights["student"] >= weights["discount"] > weights["northwind"]
+    # Filler such as "long" is ignored.
+    assert "long" not in generator.term_weights("How long is the free trial?")
+    on_topic = ["Every new organisation starts with a 30-day free trial of the Business plan."]
+    off_topic = ["Northwind Cloud offers three levels of technical support."]
+    assert generator.coverage("How long is the free trial?", on_topic) == 1.0
+    assert generator.coverage(student_question, off_topic) < 0.45
+
+
+def test_coverage_check_can_be_turned_off(example_docs):
+    from rag_eval_lab import RAGPipeline
+
+    eager = RAGPipeline.from_path(example_docs, generator=ExtractiveGenerator(min_coverage=0))
+    answer = eager.ask("Does Northwind Cloud offer a discount for students?")
+    assert answer.citations and answer.text != NO_ANSWER
+
+
+def test_coverage_check_needs_an_index(pipeline):
+    # Used on its own, without a pipeline, the generator has no corpus
+    # statistics and keeps its simple overlap behaviour.
+    standalone = ExtractiveGenerator()
+    question = "Does Northwind Cloud offer a discount for students?"
+    assert standalone.term_weights(question) == {}
+    assert standalone.coverage(question, ["anything at all"]) == 1.0
+    assert standalone.generate(question, pipeline.retrieve(question)).citations
+
+
 def test_extractive_respects_max_sentences(pipeline):
     generator = ExtractiveGenerator(max_sentences=1)
     results = pipeline.retrieve("refund monthly annual plan")
@@ -37,6 +96,8 @@ def test_extractive_respects_max_sentences(pipeline):
 def test_extractive_rejects_bad_config():
     with pytest.raises(ValueError):
         ExtractiveGenerator(max_sentences=0)
+    with pytest.raises(ValueError):
+        ExtractiveGenerator(min_coverage=1.5)
 
 
 def test_answer_to_dict_is_json_serialisable(pipeline):
