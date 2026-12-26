@@ -1,7 +1,7 @@
 # rag-eval-lab
 
 [![CI](https://github.com/s78519300-creator/rag-eval-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/s78519300-creator/rag-eval-lab/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **Document Q&A with cited answers, plus an evaluation harness that tells you whether those answers are any good.**
@@ -365,7 +365,7 @@ pytest
 ruff check .
 ```
 
-CI runs the test suite on Python 3.9 to 3.12, lints with ruff, and runs
+CI runs the test suite on Python 3.10 to 3.12, lints with ruff, and runs
 `rag-lab eval` against the example set with quality gates. The Markdown report
 is published to the workflow summary.
 

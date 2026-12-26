@@ -326,7 +326,7 @@ class EvalReport:
 
         def fmt(row: List[str]) -> str:
             first = row[0].ljust(widths[0])
-            rest = [cell.rjust(w) for cell, w in zip(row[1:], widths[1:])]
+            rest = [cell.rjust(w) for cell, w in zip(row[1:], widths[1:], strict=True)]
             return "  ".join([first] + rest)
 
         rule = "-" * len(fmt(headers))

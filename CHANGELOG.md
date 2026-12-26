@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
 - JSON reports include `num_unanswerable` and `required_failures`, and each
   example includes `answerable`, `refused` and `missing_required`. Metrics
   that do not apply to an unanswerable question are `null`.
+- Python 3.9 is no longer supported or tested. It reached end of life in
+  October 2025 and is not available on current GitHub Actions runners. The
+  minimum version is now Python 3.10.
 
 ## [0.1.0] - 2026-11-08
 
