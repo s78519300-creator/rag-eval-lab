@@ -23,6 +23,14 @@ All notable changes to this project are documented here. The format follows
   is the new `min_coverage` argument (default 0.45; 0 turns the check off).
   Refusal accuracy on the example set goes from 0.82 to 1.00.
 
+- `declined_unanswerable` and `answered_answerable` metrics, which split
+  refusal accuracy by side: unanswerable questions the system declined, and
+  answerable questions it answered. A single average cannot tell a missed
+  refusal from a false refusal. Both work with `--fail-under`.
+- `EvalReport.missed_refusals()` and `EvalReport.false_refusals()`. The
+  terminal output and the Markdown report list both, and JSON reports include
+  `missed_refusals` and `false_refusals`.
+
 ### Changed
 - The example eval set marks the key fact of each question as required. The
   wrong answer to `sla-credits` (10% instead of 25%) now scores 0 on keywords

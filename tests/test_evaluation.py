@@ -7,6 +7,7 @@ import pytest
 from rag_eval_lab.evaluation import (
     METRICS,
     EvalExample,
+    EvalReport,
     citation_correctness,
     evaluate_example,
     groundedness,
@@ -88,6 +89,10 @@ def test_evaluate_example_reports_missing_required_keywords():
     # Declining a question the documents do answer is a refusal error.
     declined = evaluate_example(example, _answer(NO_ANSWER), k=3)
     assert declined.refused and declined.metrics["refusal_accuracy"] == 0.0
+    # The split metrics say which side it was: a false refusal.
+    assert declined.metrics["answered_answerable"] == 0.0
+    assert declined.metrics["declined_unanswerable"] is None
+    assert wrong.metrics["answered_answerable"] == 1.0
 
 
 def test_unanswerable_example_is_scored_on_refusal_only():
@@ -98,12 +103,15 @@ def test_unanswerable_example_is_scored_on_refusal_only():
 
     refused = evaluate_example(example, _answer(NO_ANSWER), k=3)
     assert refused.metrics["refusal_accuracy"] == 1.0
-    assert all(refused.metrics[m] is None for m in METRICS if m != "refusal_accuracy")
+    assert refused.metrics["declined_unanswerable"] == 1.0
+    scored = {"refusal_accuracy", "declined_unanswerable"}
+    assert all(refused.metrics[m] is None for m in METRICS if m not in scored)
     assert refused.low_metrics() == {}
 
     answered = evaluate_example(example, _answer("Paris. [sla.md#chunk0]", ["sla.md#chunk0"]), k=3)
     assert answered.metrics["refusal_accuracy"] == 0.0
-    assert answered.low_metrics() == {"refusal_accuracy": 0.0}
+    assert answered.metrics["declined_unanswerable"] == 0.0
+    assert answered.low_metrics() == {"refusal_accuracy": 0.0, "declined_unanswerable": 0.0}
 
 
 def test_citation_correctness():
@@ -168,6 +176,9 @@ def test_full_evaluation_on_examples(pipeline, example_evalset):
     # The generator answers all 8 answerable questions and declines all 3
     # unanswerable ones, including the two that sound like the corpus.
     assert summary["refusal_accuracy"] == 1.0
+    assert summary["declined_unanswerable"] == 1.0
+    assert summary["answered_answerable"] == 1.0
+    assert report.missed_refusals() == [] and report.false_refusals() == []
     # sla-credits gives 10% where the documents say 25%.
     assert [r.id for r in report.required_failures()] == ["sla-credits"]
 
@@ -182,7 +193,8 @@ def test_report_formats(pipeline, example_evalset):
     assert "R@2" in table and "Refusal" in table
     # Metrics that do not apply to an unanswerable question are shown as "-".
     off_topic = next(line for line in table.splitlines() if line.startswith("na-off-topic"))
-    assert off_topic.split()[1:] == ["-"] * 6 + ["1.00"]
+    assert off_topic.split()[1:] == ["-"] * 6 + ["1.00", "1.00", "-"]
+    assert data["missed_refusals"] == [] and data["false_refusals"] == []
     markdown = report.to_markdown()
     assert markdown.startswith("# RAG evaluation report")
     assert "| recall_at_k |" in markdown
@@ -196,6 +208,40 @@ def test_report_flags_answers_to_unanswerable_questions(example_docs, example_ev
     eager = RAGPipeline.from_path(example_docs, generator=ExtractiveGenerator(min_coverage=0))
     report = run_evaluation(eager, load_evalset(example_evalset))
     assert report.summary()["refusal_accuracy"] == pytest.approx(9 / 11, abs=1e-4)
-    wrong = [r.id for r in report.results if not r.answerable and not r.refused]
+    wrong = [r.id for r in report.missed_refusals()]
     assert wrong == ["na-student-discount", "na-gpu-instances"]
+    # The single average hides which side failed; the split shows it. One of
+    # three unanswerable questions was declined, and no answerable question
+    # was declined by mistake.
+    summary = report.summary()
+    assert summary["declined_unanswerable"] == pytest.approx(1 / 3, abs=1e-4)
+    assert summary["answered_answerable"] == 1.0
+    assert report.false_refusals() == []
     assert "- Expected a refusal: no document answers this question." in report.to_markdown()
+    assert "- Missed refusals (answered an unanswerable question): **2 of 3**" in (
+        report.to_markdown()
+    )
+
+
+def test_summary_separates_false_refusals_from_missed_refusals():
+    answerable = EvalExample(
+        id="a", question="q", expected_keywords=["credit"], relevant_docs=["sla.md"]
+    )
+    unanswerable = EvalExample(
+        id="u", question="q", expected_keywords=[], relevant_docs=[], answerable=False
+    )
+    results = [
+        evaluate_example(answerable, _answer(NO_ANSWER), k=3),
+        evaluate_example(unanswerable, _answer(NO_ANSWER), k=3),
+    ]
+    report = EvalReport(k=3, results=results)
+    summary = report.summary()
+    # Same overall score as one missed refusal would give, but a different fix.
+    assert summary["refusal_accuracy"] == 0.5
+    assert summary["declined_unanswerable"] == 1.0
+    assert summary["answered_answerable"] == 0.0
+    assert [r.id for r in report.false_refusals()] == ["a"]
+    assert report.missed_refusals() == []
+    markdown = report.to_markdown()
+    assert "- False refusals (declined an answerable question): **1 of 1**" in markdown
+    assert "- The system declined, but a document answers this question." in markdown

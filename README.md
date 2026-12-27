@@ -177,21 +177,21 @@ the generator does not know the two words are related. Pass
 $ rag-lab eval --docs examples/docs --evalset examples/evalset.jsonl --md-out reports/eval.md
 Evaluated 11 questions (k=3, generator=extractive)
 
-id                    R@3   P@3   MRR  Keywords  Citations  Grounded  Refusal
------------------------------------------------------------------------------
-refund-window        1.00  0.67  1.00      1.00       1.00      1.00     1.00
-refund-usage         1.00  0.33  1.00      1.00       1.00      1.00     1.00
-sla-uptime           1.00  0.67  1.00      1.00       1.00      1.00     1.00
-sla-credits          1.00  0.67  1.00      0.00       1.00      1.00     1.00
-encryption           1.00  1.00  1.00      1.00       1.00      1.00     1.00
-api-tokens           1.00  0.33  1.00      1.00       1.00      1.00     1.00
-free-trial           1.00  0.33  1.00      1.00       1.00      1.00     1.00
-sev1-response        1.00  0.67  1.00      1.00       1.00      1.00     1.00
-na-off-topic            -     -     -         -          -         -     1.00
-na-student-discount     -     -     -         -          -         -     1.00
-na-gpu-instances        -     -     -         -          -         -     1.00
------------------------------------------------------------------------------
-mean                 1.00  0.58  1.00      0.88       1.00      1.00     1.00
+id                    R@3   P@3   MRR  Keywords  Citations  Grounded  Refusal  Declined  Answered
+-------------------------------------------------------------------------------------------------
+refund-window        1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
+refund-usage         1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
+sla-uptime           1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
+sla-credits          1.00  0.67  1.00      0.00       1.00      1.00     1.00         -      1.00
+encryption           1.00  1.00  1.00      1.00       1.00      1.00     1.00         -      1.00
+api-tokens           1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
+free-trial           1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
+sev1-response        1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
+na-off-topic            -     -     -         -          -         -     1.00      1.00         -
+na-student-discount     -     -     -         -          -         -     1.00      1.00         -
+na-gpu-instances        -     -     -         -          -         -     1.00      1.00         -
+-------------------------------------------------------------------------------------------------
+mean                 1.00  0.58  1.00      0.88       1.00      1.00     1.00      1.00      1.00
 
 Missing required keywords in 1 question: sla-credits (25%)
 
@@ -222,6 +222,14 @@ Reading this output:
   sentences. Metrics that need a right answer are shown as `-` for these
   questions and are left out of the means. Three questions is a small sample,
   so treat 1.00 as "no known failures", not as proof.
+- **Refusals are split by side.** `Declined` is the share of unanswerable
+  questions the system declined, and `Answered` is the share of answerable
+  questions it answered. The single `Refusal` average cannot tell a missed
+  refusal (it answered something it should have declined) from a false
+  refusal (it declined something the documents answer), and the two need
+  opposite fixes. With the coverage check turned off, `Declined` drops to
+  0.33 while `Answered` stays at 1.00, which shows at a glance that the
+  generator is too eager, not too cautious.
 
 Use `--json-out` for the full per-question report (answers, citations,
 retrieved chunks), and `--fail-under METRIC=VALUE` to make the command exit
@@ -250,6 +258,8 @@ questions they apply to.
 | `citation_correctness` | Do the citations point at the right sources? | Share of cited chunks that belong to a relevant document; no citations scores 0. |
 | `groundedness` | Is the answer supported by the retrieved text? | Share of answer sentences where at least 70% of the content words appear in a single retrieved chunk. |
 | `refusal_accuracy` | Does it answer when it can and decline when it cannot? | 1 if an answerable question was answered or an unanswerable one was declined, otherwise 0. |
+| `declined_unanswerable` | Does it decline what it cannot answer? | Unanswerable questions only: 1 if declined, 0 if answered anyway (a missed refusal). |
+| `answered_answerable` | Does it answer what it can? | Answerable questions only: 1 if answered, 0 if declined by mistake (a false refusal). |
 
 Retrieval relevance is labelled at the document level. Chunk-level labels go
 stale every time the chunking changes; document labels do not, which keeps the
@@ -285,7 +295,8 @@ Two more optional fields make the eval set stricter:
   is 0 for that question and the question is listed as a required-keyword
   failure.
 - `"answerable": false` marks a question the documents do not answer. It takes
-  no `relevant_docs` or keywords and is scored on `refusal_accuracy` only.
+  no `relevant_docs` or keywords and is scored on `refusal_accuracy` and
+  `declined_unanswerable` only.
 
 ## Plugging in a real LLM
 

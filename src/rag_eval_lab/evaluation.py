@@ -25,10 +25,18 @@ Refusal
 
 * ``refusal_accuracy`` - 1 when the system answered an answerable question or
   declined an unanswerable one, 0 otherwise.
+* ``declined_unanswerable`` - unanswerable questions only: 1 when the system
+  declined, 0 when it answered anyway (a missed refusal).
+* ``answered_answerable`` - answerable questions only: 1 when the system
+  answered, 0 when it declined by mistake (a false refusal).
+
+``refusal_accuracy`` is the average over every question, so it cannot say
+which side failed. The other two split it: one mean per kind of question.
 
 Unanswerable examples (``"answerable": false``) have no relevant documents and
-no right answer, so they are scored on ``refusal_accuracy`` only. Every other
-metric is ``None`` for them and is left out of the means.
+no right answer, so they are scored on ``refusal_accuracy`` and
+``declined_unanswerable`` only. Every other metric is ``None`` for them and is
+left out of the means.
 """
 
 from __future__ import annotations
@@ -51,6 +59,8 @@ METRICS = (
     "citation_correctness",
     "groundedness",
     "refusal_accuracy",
+    "declined_unanswerable",
+    "answered_answerable",
 )
 
 _SHORT_NAMES = {
@@ -61,6 +71,8 @@ _SHORT_NAMES = {
     "citation_correctness": "Citations",
     "groundedness": "Grounded",
     "refusal_accuracy": "Refusal",
+    "declined_unanswerable": "Declined",
+    "answered_answerable": "Answered",
 }
 
 # Phrases that mark an answer as a refusal when it carries no citations. This
@@ -278,15 +290,25 @@ class EvalReport:
     def summary(self) -> Dict[str, float]:
         """Mean of every metric across the examples it applies to.
 
-        Unanswerable examples only have a ``refusal_accuracy`` score, so they
-        do not pull the retrieval and answer means up or down. A metric that
-        applies to no example at all is reported as 0.0.
+        Unanswerable examples only have refusal scores, so they do not pull
+        the retrieval and answer means up or down. ``declined_unanswerable``
+        is the mean over unanswerable examples and ``answered_answerable`` the
+        mean over answerable ones. A metric that applies to no example at all
+        is reported as 0.0.
         """
         means: Dict[str, float] = {}
         for name in METRICS:
             values = [r.metrics[name] for r in self.results if r.metrics.get(name) is not None]
             means[name] = round(sum(values) / len(values), 4) if values else 0.0
         return means
+
+    def missed_refusals(self) -> List[ExampleResult]:
+        """Unanswerable examples the system answered instead of declining."""
+        return [r for r in self.results if not r.answerable and not r.refused]
+
+    def false_refusals(self) -> List[ExampleResult]:
+        """Answerable examples the system declined by mistake."""
+        return [r for r in self.results if r.answerable and r.refused]
 
     def required_failures(self) -> List[ExampleResult]:
         """Answerable examples whose answer is missing a required keyword."""
@@ -298,6 +320,8 @@ class EvalReport:
             "num_examples": len(self.results),
             "num_unanswerable": sum(1 for r in self.results if not r.answerable),
             "required_failures": [r.id for r in self.required_failures()],
+            "missed_refusals": [r.id for r in self.missed_refusals()],
+            "false_refusals": [r.id for r in self.false_refusals()],
             "config": self.config,
             "summary": self.summary(),
             "examples": [asdict(r) for r in self.results],
@@ -343,6 +367,13 @@ class EvalReport:
             f"- Examples: **{len(self.results)}**",
             f"- Unanswerable examples: **{sum(1 for r in self.results if not r.answerable)}**",
             f"- Retrieval depth (k): **{self.k}**",
+        ]
+        num_unanswerable = sum(1 for r in self.results if not r.answerable)
+        lines += [
+            f"- Missed refusals (answered an unanswerable question): "
+            f"**{len(self.missed_refusals())} of {num_unanswerable}**",
+            f"- False refusals (declined an answerable question): "
+            f"**{len(self.false_refusals())} of {len(self.results) - num_unanswerable}**",
         ]
         for key, value in self.config.items():
             lines.append(f"- {key.replace('_', ' ').capitalize()}: `{value}`")
@@ -398,11 +429,14 @@ def evaluate_example(
             "citation_correctness": citation_correctness(answer.citations, example.relevant_docs),
             "groundedness": groundedness(answer.text, answer.retrieved, support_threshold),
             "refusal_accuracy": 0.0 if refused else 1.0,
+            "declined_unanswerable": None,
+            "answered_answerable": 0.0 if refused else 1.0,
         }
     else:
         # Nothing to retrieve and nothing to say: the only right move is to decline.
         metrics = {name: None for name in METRICS}
         metrics["refusal_accuracy"] = 1.0 if refused else 0.0
+        metrics["declined_unanswerable"] = 1.0 if refused else 0.0
     return ExampleResult(
         id=example.id,
         question=example.question,
