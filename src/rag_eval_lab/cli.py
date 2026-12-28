@@ -137,6 +137,17 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print(f"\nMissing required keywords in {len(required_failures)} "
               f"question{'s' if len(required_failures) != 1 else ''}: {details}")
 
+    missed = report.missed_refusals()
+    if missed:
+        print(f"\nAnswered {len(missed)} unanswerable "
+              f"question{'s' if len(missed) != 1 else ''} (missed refusal): "
+              + ", ".join(r.id for r in missed))
+    false = report.false_refusals()
+    if false:
+        print(f"\nDeclined {len(false)} answerable "
+              f"question{'s' if len(false) != 1 else ''} (false refusal): "
+              + ", ".join(r.id for r in false))
+
     outputs = [(args.json_out, report.to_json() + "\n"), (args.md_out, report.to_markdown())]
     written = []
     for path, content in outputs:
