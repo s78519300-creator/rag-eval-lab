@@ -35,7 +35,7 @@ def test_eval_command_writes_reports(example_docs, example_evalset, tmp_path, ca
     out = capsys.readouterr().out
     assert "mean" in out
     assert "Missing required keywords in 1 question: sla-credits (25%)" in out
-    assert json.loads(json_out.read_text())["num_examples"] == 11
+    assert json.loads(json_out.read_text())["num_examples"] == 20
     assert md_out.read_text().startswith("# RAG evaluation report")
 
 
@@ -45,7 +45,10 @@ def test_eval_quality_gate(example_docs, example_evalset, capsys):
     assert main(base + ["--fail-under", "precision_at_k=1.01"]) == 1
     assert main(base + ["--fail-under", "nonsense=1"]) == 2
     assert "Quality gate failed" in capsys.readouterr().err
-    assert main(base + ["--fail-under", "refusal_accuracy=1.0"]) == 0
+    # Three unanswerable questions are answered anyway, so a gate on the
+    # declined side fails while the answered side passes.
+    assert main(base + ["--fail-under", "answered_answerable=1.0"]) == 0
+    assert main(base + ["--fail-under", "declined_unanswerable=1.0"]) == 1
 
 
 def test_eval_fail_on_required(example_docs, example_evalset, capsys):

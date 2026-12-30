@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Example evaluation set: nine more unanswerable questions (12 in total, 20
+  questions overall), after a reviewer pointed out that three is too few to
+  gate on. They were written before running them and the generator was not
+  changed. Result: `declined_unanswerable` is 0.75, not 1.00. The three misses
+  are questions made only of words the corpus contains.
+
 ## [Unreleased]
 
 ### Added
