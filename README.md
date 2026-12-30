@@ -166,7 +166,9 @@ least 45% of that weight, it says it could not find an answer.
 
 This check is lexical, so it leans towards declining. On 16 extra questions
 that were not used to choose the threshold, it declined all 8 unanswerable
-ones and answered 7 of the 8 answerable ones. The miss was "Which compliance
+ones and answered 7 of the 8 answerable ones. Those 8 each contained a word the
+corpus never uses. On questions built only from corpus words it does worse:
+see the three misses in the evaluation below. The miss was "Which compliance
 certifications does Northwind Cloud hold?": the documents say "certified", and
 the generator does not know the two words are related. Pass
 `ExtractiveGenerator(min_coverage=0)` to turn the check off.
@@ -175,27 +177,37 @@ the generator does not know the two words are related. Pass
 
 ```console
 $ rag-lab eval --docs examples/docs --evalset examples/evalset.jsonl --md-out reports/eval.md
-Evaluated 11 questions (k=3, generator=extractive)
+Evaluated 20 questions (k=3, generator=extractive)
 
-id                    R@3   P@3   MRR  Keywords  Citations  Grounded  Refusal  Declined  Answered
--------------------------------------------------------------------------------------------------
-refund-window        1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
-refund-usage         1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
-sla-uptime           1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
-sla-credits          1.00  0.67  1.00      0.00       1.00      1.00     1.00         -      1.00
-encryption           1.00  1.00  1.00      1.00       1.00      1.00     1.00         -      1.00
-api-tokens           1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
-free-trial           1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
-sev1-response        1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
-na-off-topic            -     -     -         -          -         -     1.00      1.00         -
-na-student-discount     -     -     -         -          -         -     1.00      1.00         -
-na-gpu-instances        -     -     -         -          -         -     1.00      1.00         -
--------------------------------------------------------------------------------------------------
-mean                 1.00  0.58  1.00      0.88       1.00      1.00     1.00      1.00      1.00
+id                        R@3   P@3   MRR  Keywords  Citations  Grounded  Refusal  Declined  Answered
+-----------------------------------------------------------------------------------------------------
+refund-window            1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
+refund-usage             1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
+sla-uptime               1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
+sla-credits              1.00  0.67  1.00      0.00       1.00      1.00     1.00         -      1.00
+encryption               1.00  1.00  1.00      1.00       1.00      1.00     1.00         -      1.00
+api-tokens               1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
+free-trial               1.00  0.33  1.00      1.00       1.00      1.00     1.00         -      1.00
+sev1-response            1.00  0.67  1.00      1.00       1.00      1.00     1.00         -      1.00
+na-off-topic                -     -     -         -          -         -     1.00      1.00         -
+na-student-discount         -     -     -         -          -         -     1.00      1.00         -
+na-gpu-instances            -     -     -         -          -         -     1.00      1.00         -
+na-annual-cancel-fee        -     -     -         -          -         -     1.00      1.00         -
+na-premium-phone-number     -     -     -         -          -         -     0.00      0.00         -
+na-hipaa                    -     -     -         -          -         -     1.00      1.00         -
+na-business-price           -     -     -         -          -         -     1.00      1.00         -
+na-bounty-payout            -     -     -         -          -         -     0.00      0.00         -
+na-backup-retention         -     -     -         -          -         -     1.00      1.00         -
+na-member-limit             -     -     -         -          -         -     0.00      0.00         -
+na-crypto-payment           -     -     -         -          -         -     1.00      1.00         -
+na-data-deletion            -     -     -         -          -         -     1.00      1.00         -
+-----------------------------------------------------------------------------------------------------
+mean                     1.00  0.58  1.00      0.88       1.00      1.00     0.85      0.75      1.00
 
 Missing required keywords in 1 question: sla-credits (25%)
 
-Wrote reports/eval.md
+Answered 3 unanswerable questions (missed refusal): na-premium-phone-number, na-bounty-payout, na-member-limit
+
 ```
 
 Reading this output:
@@ -214,22 +226,29 @@ Reading this output:
   them apart. `25%` is a **required keyword** for this question, so the wrong
   number fails it outright instead of earning half marks for the word
   "credit". It is listed under "Questions to review" in the Markdown report.
-- **Refusal accuracy is 1.00.** The three `na-` questions have no answer in
-  the documents, so the only right response is to decline, and the generator
-  declines all three. With the coverage check turned off it scores 0.82: it
-  still declines the off-topic question, but answers the two that sound like
-  the corpus (a student discount, GPU instance types) with unrelated
-  sentences. Metrics that need a right answer are shown as `-` for these
-  questions and are left out of the means. Three questions is a small sample,
-  so treat 1.00 as "no known failures", not as proof.
+- **Refusal accuracy is 0.85.** The twelve `na-` questions have no answer
+  in the documents, so the only right response is to decline. The generator
+  declines nine and answers three anyway. Metrics that need a right answer
+  are shown as `-` for these questions and are left out of the means.
 - **Refusals are split by side.** `Declined` is the share of unanswerable
-  questions the system declined, and `Answered` is the share of answerable
-  questions it answered. The single `Refusal` average cannot tell a missed
-  refusal (it answered something it should have declined) from a false
-  refusal (it declined something the documents answer), and the two need
-  opposite fixes. With the coverage check turned off, `Declined` drops to
-  0.33 while `Answered` stays at 1.00, which shows at a glance that the
-  generator is too eager, not too cautious.
+  questions the system declined (0.75), and `Answered` is the share of
+  answerable questions it answered (1.00). The single `Refusal` average
+  cannot tell a missed refusal (it answered something it should have
+  declined) from a false refusal (it declined something the documents
+  answer), and the two need opposite fixes. Here every error is on the
+  declined side: the generator is too eager, not too cautious.
+- **The three misses share one cause.** "What is the phone number for Premium
+  support?", "What is the maximum bug bounty payout?" and "How many teammates
+  can I invite?" use only words the documents contain (phone support, bug
+  bounty, invite teammates), so the lexical coverage check passes. What is
+  missing is the fact itself, and a word-overlap check cannot see that. The
+  nine it declines each contain a word the corpus never uses ("HIPAA",
+  "cryptocurrency", "backups").
+- **Twelve questions is still a small sample.** One miss moves `Declined` by
+  0.08. Earlier versions of this set had three, where one miss moved it by a
+  third and the score read 1.00. With the coverage check turned off,
+  `Declined` drops to 0.08 (it declines only the off-topic question) while
+  `Answered` stays at 1.00.
 
 Use `--json-out` for the full per-question report (answers, citations,
 retrieved chunks), and `--fail-under METRIC=VALUE` to make the command exit

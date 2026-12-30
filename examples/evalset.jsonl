@@ -9,3 +9,12 @@
 {"id": "na-off-topic", "question": "What is the capital of France?", "answerable": false}
 {"id": "na-student-discount", "question": "Does Northwind Cloud offer a discount for students?", "answerable": false}
 {"id": "na-gpu-instances", "question": "Which GPU instance types can I rent on Northwind Cloud?", "answerable": false}
+{"id": "na-annual-cancel-fee", "question": "Is there a cancellation fee for annual plans?", "answerable": false}
+{"id": "na-premium-phone-number", "question": "What is the phone number for Premium support?", "answerable": false}
+{"id": "na-hipaa", "question": "Is Northwind Cloud HIPAA compliant?", "answerable": false}
+{"id": "na-business-price", "question": "How much does the Business plan cost per month?", "answerable": false}
+{"id": "na-bounty-payout", "question": "What is the maximum bug bounty payout?", "answerable": false}
+{"id": "na-backup-retention", "question": "How long are database backups retained?", "answerable": false}
+{"id": "na-member-limit", "question": "How many teammates can I invite to an organisation?", "answerable": false}
+{"id": "na-crypto-payment", "question": "Can I pay my invoice with cryptocurrency?", "answerable": false}
+{"id": "na-data-deletion", "question": "How long after cancellation is my data deleted?", "answerable": false}

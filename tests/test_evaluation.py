@@ -129,15 +129,28 @@ def test_groundedness_detects_unsupported_sentences():
     assert groundedness("", results) == 0.0
 
 
+# Unanswerable questions the example generator answers anyway.
+MISSED_REFUSALS = ["na-premium-phone-number", "na-bounty-payout", "na-member-limit"]
+
+
 def test_load_evalset(example_evalset):
     examples = load_evalset(example_evalset)
-    assert len(examples) == 11
+    assert len(examples) == 20
     assert examples[0].relevant_docs == ["refund-policy.md"]
     assert examples[3].required_keywords == ["25%"]
     assert [e.id for e in examples if not e.answerable] == [
         "na-off-topic",
         "na-student-discount",
         "na-gpu-instances",
+        "na-annual-cancel-fee",
+        "na-premium-phone-number",
+        "na-hipaa",
+        "na-business-price",
+        "na-bounty-payout",
+        "na-backup-retention",
+        "na-member-limit",
+        "na-crypto-payment",
+        "na-data-deletion",
     ]
 
 
@@ -173,12 +186,15 @@ def test_full_evaluation_on_examples(pipeline, example_evalset):
     assert summary["groundedness"] >= 0.9
     # Unanswerable questions are left out of the retrieval and answer means.
     assert summary["precision_at_k"] == pytest.approx(0.5833, abs=1e-4)
-    # The generator answers all 8 answerable questions and declines all 3
-    # unanswerable ones, including the two that sound like the corpus.
-    assert summary["refusal_accuracy"] == 1.0
-    assert summary["declined_unanswerable"] == 1.0
+    # The generator answers all 8 answerable questions and declines 9 of the
+    # 12 unanswerable ones. The three it answers anyway use only words the
+    # corpus contains ("phone", "bug bounty", "invite teammates"), so the
+    # lexical coverage check cannot see that the asked-for fact is missing.
+    assert summary["refusal_accuracy"] == pytest.approx(17 / 20, abs=1e-4)
+    assert summary["declined_unanswerable"] == pytest.approx(9 / 12, abs=1e-4)
     assert summary["answered_answerable"] == 1.0
-    assert report.missed_refusals() == [] and report.false_refusals() == []
+    assert [r.id for r in report.missed_refusals()] == MISSED_REFUSALS
+    assert report.false_refusals() == []
     # sla-credits gives 10% where the documents say 25%.
     assert [r.id for r in report.required_failures()] == ["sla-credits"]
 
@@ -186,20 +202,20 @@ def test_full_evaluation_on_examples(pipeline, example_evalset):
 def test_report_formats(pipeline, example_evalset):
     report = run_evaluation(pipeline, load_evalset(example_evalset), k=2)
     data = json.loads(report.to_json())
-    assert data["k"] == 2 and data["num_examples"] == 11
-    assert data["num_unanswerable"] == 3
+    assert data["k"] == 2 and data["num_examples"] == 20
+    assert data["num_unanswerable"] == 12
     assert data["required_failures"] == ["sla-credits"]
     table = report.format_table()
     assert "R@2" in table and "Refusal" in table
     # Metrics that do not apply to an unanswerable question are shown as "-".
     off_topic = next(line for line in table.splitlines() if line.startswith("na-off-topic"))
     assert off_topic.split()[1:] == ["-"] * 6 + ["1.00", "1.00", "-"]
-    assert data["missed_refusals"] == [] and data["false_refusals"] == []
+    assert data["missed_refusals"] == MISSED_REFUSALS and data["false_refusals"] == []
     markdown = report.to_markdown()
     assert markdown.startswith("# RAG evaluation report")
     assert "| recall_at_k |" in markdown
     assert "- Missing required keywords: 25%" in markdown
-    assert "Expected a refusal" not in markdown
+    assert "- Missed refusals (answered an unanswerable question): **3 of 12**" in markdown
 
 
 def test_report_flags_answers_to_unanswerable_questions(example_docs, example_evalset):
@@ -207,18 +223,18 @@ def test_report_flags_answers_to_unanswerable_questions(example_docs, example_ev
     # a few words with the corpus, which is what the harness should catch.
     eager = RAGPipeline.from_path(example_docs, generator=ExtractiveGenerator(min_coverage=0))
     report = run_evaluation(eager, load_evalset(example_evalset))
-    assert report.summary()["refusal_accuracy"] == pytest.approx(9 / 11, abs=1e-4)
+    assert report.summary()["refusal_accuracy"] == pytest.approx(9 / 20, abs=1e-4)
     wrong = [r.id for r in report.missed_refusals()]
-    assert wrong == ["na-student-discount", "na-gpu-instances"]
+    assert len(wrong) == 11 and "na-off-topic" not in wrong
     # The single average hides which side failed; the split shows it. One of
-    # three unanswerable questions was declined, and no answerable question
+    # twelve unanswerable questions was declined, and no answerable question
     # was declined by mistake.
     summary = report.summary()
-    assert summary["declined_unanswerable"] == pytest.approx(1 / 3, abs=1e-4)
+    assert summary["declined_unanswerable"] == pytest.approx(1 / 12, abs=1e-4)
     assert summary["answered_answerable"] == 1.0
     assert report.false_refusals() == []
     assert "- Expected a refusal: no document answers this question." in report.to_markdown()
-    assert "- Missed refusals (answered an unanswerable question): **2 of 3**" in (
+    assert "- Missed refusals (answered an unanswerable question): **11 of 12**" in (
         report.to_markdown()
     )
 
