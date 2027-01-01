@@ -107,6 +107,9 @@ class EvalExample:
     relevant_docs: List[str]
     required_keywords: List[str] = field(default_factory=list)
     answerable: bool = True
+    # For an unanswerable question: what kind of fact the documents lack
+    # ("number", "yes_no", "name", ...). Free text, used to group the report.
+    missing: Optional[str] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any], default_id: str) -> "EvalExample":
@@ -129,6 +132,10 @@ class EvalExample:
                     f"Eval example {default_id} is marked unanswerable, "
                     f"so it cannot have {', '.join(labelled)}"
                 )
+        if answerable and data.get("missing"):
+            raise ValueError(
+                f"Eval example {default_id} is answerable, so it cannot have 'missing'"
+            )
         return cls(
             id=str(data.get("id", default_id)),
             question=str(data["question"]),
@@ -136,6 +143,7 @@ class EvalExample:
             relevant_docs=[str(d) for d in data.get("relevant_docs", [])],
             required_keywords=[str(k) for k in data.get("required_keywords", [])],
             answerable=answerable,
+            missing=str(data["missing"]) if data.get("missing") else None,
         )
 
 
@@ -273,6 +281,7 @@ class ExampleResult:
     answerable: bool = True
     refused: bool = False
     missing_required: List[str] = field(default_factory=list)
+    missing: Optional[str] = None
 
     def low_metrics(self, threshold: float = 0.5) -> Dict[str, float]:
         """Metrics that apply to this question and scored below ``threshold``."""
@@ -310,6 +319,21 @@ class EvalReport:
         """Answerable examples the system declined by mistake."""
         return [r for r in self.results if r.answerable and r.refused]
 
+    def declines_by_missing(self) -> Dict[str, Dict[str, int]]:
+        """Unanswerable examples grouped by their ``missing`` label.
+
+        Shows which kind of missing fact the system fails to notice. Examples
+        without a label are grouped under ``"unlabelled"``.
+        """
+        groups: Dict[str, Dict[str, int]] = {}
+        for result in self.results:
+            if result.answerable:
+                continue
+            group = groups.setdefault(result.missing or "unlabelled", {"declined": 0, "total": 0})
+            group["total"] += 1
+            group["declined"] += 1 if result.refused else 0
+        return dict(sorted(groups.items()))
+
     def required_failures(self) -> List[ExampleResult]:
         """Answerable examples whose answer is missing a required keyword."""
         return [r for r in self.results if r.missing_required]
@@ -322,6 +346,7 @@ class EvalReport:
             "required_failures": [r.id for r in self.required_failures()],
             "missed_refusals": [r.id for r in self.missed_refusals()],
             "false_refusals": [r.id for r in self.false_refusals()],
+            "declines_by_missing": self.declines_by_missing(),
             "config": self.config,
             "summary": self.summary(),
             "examples": [asdict(r) for r in self.results],
@@ -379,6 +404,19 @@ class EvalReport:
             lines.append(f"- {key.replace('_', ' ').capitalize()}: `{value}`")
         lines += ["", "## Summary", "", "| Metric | Score |", "| --- | ---: |"]
         lines += [f"| {name} | {summary[name]:.3f} |" for name in METRICS]
+        by_missing = self.declines_by_missing()
+        if any(label != "unlabelled" for label in by_missing):
+            lines += [
+                "",
+                "## Unanswerable questions by what is missing",
+                "",
+                "| Missing | Declined |",
+                "| --- | ---: |",
+            ]
+            lines += [
+                f"| {label} | {group['declined']} of {group['total']} |"
+                for label, group in by_missing.items()
+            ]
         lines += [
             "",
             "## Per-question results",
@@ -449,6 +487,7 @@ def evaluate_example(
         answerable=example.answerable,
         refused=refused,
         missing_required=missing_required,
+        missing=example.missing,
     )
 
 

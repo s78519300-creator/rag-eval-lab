@@ -6,15 +6,15 @@
 {"id": "api-tokens", "question": "When do API tokens expire?", "required_keywords": ["90 days"], "relevant_docs": ["security.md"]}
 {"id": "free-trial", "question": "How long is the free trial and does it need a credit card?", "expected_keywords": ["no credit card"], "required_keywords": ["30-day"], "relevant_docs": ["onboarding.md"]}
 {"id": "sev1-response", "question": "What is the first response time for critical severity 1 tickets on Premium support?", "required_keywords": ["15 minutes"], "relevant_docs": ["support.md"]}
-{"id": "na-off-topic", "question": "What is the capital of France?", "answerable": false}
-{"id": "na-student-discount", "question": "Does Northwind Cloud offer a discount for students?", "answerable": false}
-{"id": "na-gpu-instances", "question": "Which GPU instance types can I rent on Northwind Cloud?", "answerable": false}
-{"id": "na-annual-cancel-fee", "question": "Is there a cancellation fee for annual plans?", "answerable": false}
-{"id": "na-premium-phone-number", "question": "What is the phone number for Premium support?", "answerable": false}
-{"id": "na-hipaa", "question": "Is Northwind Cloud HIPAA compliant?", "answerable": false}
-{"id": "na-business-price", "question": "How much does the Business plan cost per month?", "answerable": false}
-{"id": "na-bounty-payout", "question": "What is the maximum bug bounty payout?", "answerable": false}
-{"id": "na-backup-retention", "question": "How long are database backups retained?", "answerable": false}
-{"id": "na-member-limit", "question": "How many teammates can I invite to an organisation?", "answerable": false}
-{"id": "na-crypto-payment", "question": "Can I pay my invoice with cryptocurrency?", "answerable": false}
-{"id": "na-data-deletion", "question": "How long after cancellation is my data deleted?", "answerable": false}
+{"id": "na-off-topic", "question": "What is the capital of France?", "answerable": false, "missing": "topic"}
+{"id": "na-student-discount", "question": "Does Northwind Cloud offer a discount for students?", "answerable": false, "missing": "yes_no"}
+{"id": "na-gpu-instances", "question": "Which GPU instance types can I rent on Northwind Cloud?", "answerable": false, "missing": "name"}
+{"id": "na-annual-cancel-fee", "question": "Is there a cancellation fee for annual plans?", "answerable": false, "missing": "yes_no"}
+{"id": "na-premium-phone-number", "question": "What is the phone number for Premium support?", "answerable": false, "missing": "number"}
+{"id": "na-hipaa", "question": "Is Northwind Cloud HIPAA compliant?", "answerable": false, "missing": "yes_no"}
+{"id": "na-business-price", "question": "How much does the Business plan cost per month?", "answerable": false, "missing": "number"}
+{"id": "na-bounty-payout", "question": "What is the maximum bug bounty payout?", "answerable": false, "missing": "number"}
+{"id": "na-backup-retention", "question": "How long are database backups retained?", "answerable": false, "missing": "number"}
+{"id": "na-member-limit", "question": "How many teammates can I invite to an organisation?", "answerable": false, "missing": "number"}
+{"id": "na-crypto-payment", "question": "Can I pay my invoice with cryptocurrency?", "answerable": false, "missing": "yes_no"}
+{"id": "na-data-deletion", "question": "How long after cancellation is my data deleted?", "answerable": false, "missing": "number"}

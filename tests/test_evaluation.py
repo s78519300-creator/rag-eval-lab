@@ -261,3 +261,28 @@ def test_summary_separates_false_refusals_from_missed_refusals():
     markdown = report.to_markdown()
     assert "- False refusals (declined an answerable question): **1 of 1**" in markdown
     assert "- The system declined, but a document answers this question." in markdown
+
+
+def test_declines_are_grouped_by_what_is_missing(pipeline, example_evalset):
+    report = run_evaluation(pipeline, load_evalset(example_evalset))
+    groups = report.declines_by_missing()
+    # Every miss asks for a number, but only half the number questions are missed.
+    assert groups == {
+        "name": {"declined": 1, "total": 1},
+        "number": {"declined": 3, "total": 6},
+        "topic": {"declined": 1, "total": 1},
+        "yes_no": {"declined": 4, "total": 4},
+    }
+    assert report.to_dict()["declines_by_missing"] == groups
+    assert "| number | 3 of 6 |" in report.to_markdown()
+
+
+def test_missing_label_is_only_for_unanswerable_questions():
+    with pytest.raises(ValueError, match="cannot have 'missing'"):
+        EvalExample.from_dict(
+            {"question": "q", "relevant_docs": ["a.md"], "missing": "number"}, default_id="q1"
+        )
+    example = EvalExample.from_dict(
+        {"question": "q", "answerable": False, "missing": "number"}, default_id="q1"
+    )
+    assert example.missing == "number"
