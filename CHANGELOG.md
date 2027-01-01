@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- Unanswerable questions can carry a `missing` label saying what kind of fact
+  the documents lack. The report groups declines by that label
+  (`declines_by_missing` in JSON, a table in Markdown). Suggested by a reviewer.
+
 - Example evaluation set: nine more unanswerable questions (12 in total, 20
   questions overall), after a reviewer pointed out that three is too few to
   gate on. They were written before running them and the generator was not

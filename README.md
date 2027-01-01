@@ -244,6 +244,12 @@ Reading this output:
   missing is the fact itself, and a word-overlap check cannot see that. The
   nine it declines each contain a word the corpus never uses ("HIPAA",
   "cryptocurrency", "backups").
+- **Each unanswerable question is labelled with what is missing.** Add
+  `"missing": "number"` (or `"yes_no"`, `"name"`, any label you like) and the
+  report groups the declines by it. Here all three misses ask for a number,
+  but only half of the number questions are missed (3 of 6 declined), while
+  every yes/no question is declined (4 of 4). The label alone does not
+  predict a miss; whether the question's words all appear in the corpus does.
 - **Twelve questions is still a small sample.** One miss moves `Declined` by
   0.08. Earlier versions of this set had three, where one miss moved it by a
   third and the score read 1.00. With the coverage check turned off,
