@@ -166,9 +166,9 @@ least 45% of that weight, it says it could not find an answer.
 
 This check is lexical, so it leans towards declining. On 16 extra questions
 that were not used to choose the threshold, it declined all 8 unanswerable
-ones and answered 7 of the 8 answerable ones. Those 8 each contained a word the
-corpus never uses. On questions built only from corpus words it does worse:
-see the three misses in the evaluation below. The miss was "Which compliance
+ones and answered 7 of the 8 answerable ones. It does worse on
+questions whose main words do appear in the documents: see the three misses in
+the evaluation below. The miss was "Which compliance
 certifications does Northwind Cloud hold?": the documents say "certified", and
 the generator does not know the two words are related. Pass
 `ExtractiveGenerator(min_coverage=0)` to turn the check off.
@@ -239,17 +239,20 @@ Reading this output:
   declined side: the generator is too eager, not too cautious.
 - **The three misses share one cause.** "What is the phone number for Premium
   support?", "What is the maximum bug bounty payout?" and "How many teammates
-  can I invite?" use only words the documents contain (phone support, bug
-  bounty, invite teammates), so the lexical coverage check passes. What is
-  missing is the fact itself, and a word-overlap check cannot see that. The
-  nine it declines each contain a word the corpus never uses ("HIPAA",
-  "cryptocurrency", "backups").
+  can I invite?" each have enough of their main words in one sentence of the
+  documents (phone support, bug bounty, invite teammates) to clear the 45%
+  coverage threshold. What is missing is the fact itself, and a word-overlap
+  check cannot see that. Word presence alone does not explain it: the bounty
+  question is answered although "maximum" and "payout" never appear in the
+  documents, and the cancellation-fee question is declined although its main
+  words do appear. What decides it is how much of the question one sentence
+  covers.
 - **Each unanswerable question is labelled with what is missing.** Add
   `"missing": "number"` (or `"yes_no"`, `"name"`, any label you like) and the
   report groups the declines by it. Here all three misses ask for a number,
   but only half of the number questions are missed (3 of 6 declined), while
   every yes/no question is declined (4 of 4). The label alone does not
-  predict a miss; whether the question's words all appear in the corpus does.
+  predict a miss, and six questions per label is too few to conclude more.
 - **Twelve questions is still a small sample.** One miss moves `Declined` by
   0.08. Earlier versions of this set had three, where one miss moved it by a
   third and the score read 1.00. With the coverage check turned off,

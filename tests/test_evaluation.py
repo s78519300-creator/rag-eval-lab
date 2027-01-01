@@ -188,8 +188,8 @@ def test_full_evaluation_on_examples(pipeline, example_evalset):
     assert summary["precision_at_k"] == pytest.approx(0.5833, abs=1e-4)
     # The generator answers all 8 answerable questions and declines 9 of the
     # 12 unanswerable ones. The three it answers anyway use only words the
-    # corpus contains ("phone", "bug bounty", "invite teammates"), so the
-    # lexical coverage check cannot see that the asked-for fact is missing.
+    # corpus mostly contains ("phone", "bug bounty", "invite teammates"), so
+    # one sentence covers enough of the question to pass the coverage check.
     assert summary["refusal_accuracy"] == pytest.approx(17 / 20, abs=1e-4)
     assert summary["declined_unanswerable"] == pytest.approx(9 / 12, abs=1e-4)
     assert summary["answered_answerable"] == 1.0
