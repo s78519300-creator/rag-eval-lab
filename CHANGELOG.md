@@ -13,8 +13,9 @@ All notable changes to this project are documented here. The format follows
 - Example evaluation set: nine more unanswerable questions (12 in total, 20
   questions overall), after a reviewer pointed out that three is too few to
   gate on. They were written before running them and the generator was not
-  changed. Result: `declined_unanswerable` is 0.75, not 1.00. The three misses
-  are questions made only of words the corpus contains.
+  changed. Result: `declined_unanswerable` is 0.75, not 1.00. In the three
+  misses one sentence of the documents covers enough of the question's words
+  to pass the coverage check, although the asked-for fact is absent.
 
 ## [Unreleased]
 
