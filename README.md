@@ -19,6 +19,8 @@ variables.
 
 ---
 
+> **Want your own RAG system or agent checked?** I do fixed-price evaluation work. For agents that change something (refunds, emails, bookings), the offer and prices are in [AUDIT.md](https://github.com/s78519300-creator/onceguard/blob/main/AUDIT.md). For RAG answer quality (answers that look grounded but are wrong, questions it should have declined), open an issue titled "Audit" and tell me what you run; scope and price are agreed in writing before any work starts.
+
 ## Why evaluation matters for RAG
 
 A RAG system can fail in several independent places, and a fluent answer hides
